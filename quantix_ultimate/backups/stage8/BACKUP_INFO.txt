@@ -1,0 +1,2 @@
+Exact copy of Stage 8 (virtual computer) before the Iron Protocol energy upgrade.
+To restore: copy these files (and apps\) back into quantix_ultimate\.

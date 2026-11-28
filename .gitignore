@@ -1,0 +1,18 @@
+# Python environment and caches (rebuild with requirements.txt)
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Large production media (renders, audio, Blender files) - keep local
+production/
+*.blend1
+
+# Personal / scratch files
+Claude outputs/
+quantix_ultimate/notes/
+
+# OS clutter
+Thumbs.db
+desktop.ini
+.DS_Store

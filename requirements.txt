@@ -1,0 +1,6 @@
+# QUANTIX - tested with Python 3.13 on Windows
+mediapipe==1.2.3
+opencv-python==5.1.0.95
+numpy==2.5.5
+pillow==13.0.0
+sounddevice==0.5.6

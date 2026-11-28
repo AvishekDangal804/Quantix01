@@ -1,0 +1,3 @@
+Exact copy of Stage 7 (Nov 28, 2026) before Stage 8 changes.
+To restore: copy these files back into quantix_ultimate\.
+To run Stage 7 without restoring: python main_stage7.py from quantix_ultimate.
