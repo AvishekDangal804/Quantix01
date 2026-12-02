@@ -178,7 +178,8 @@ def apply_bloom(frame, glow, strength=None):
     """Blur the glow layer at quarter resolution and add it to the frame."""
     strength = config.BLOOM_STRENGTH if strength is None else strength
     h, w = frame.shape[:2]
-    small = cv2.resize(glow, (max(1, w // 4), max(1, h // 4)), interpolation=cv2.INTER_AREA)
+    half = cv2.resize(glow, (max(1, w // 2), max(1, h // 2)), interpolation=cv2.INTER_LINEAR)
+    small = cv2.resize(half, (max(1, w // 4), max(1, h // 4)), interpolation=cv2.INTER_LINEAR)
     small = cv2.GaussianBlur(small, (0, 0), 3.0)
     bloom = cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
     if strength != 1.0:

@@ -10,6 +10,7 @@ Synthetic hands are only a logic test; real-hand behaviour must be checked
 with your webcam.
 """
 
+import math
 import sys
 import traceback
 
@@ -44,6 +45,9 @@ def make_hand(pose="open", cx=0.5, cy=0.72):
         "vsign": {"index", "middle"},
         "fist": set(),
         "pinch": {"middle", "ring", "pinky"},
+        "three": {"index", "middle", "ring"},
+        "shaka": {"pinky"},
+        "midpinch": {"index", "ring", "pinky"},
     }[pose]
     for f, b in base.items():
         mcp = np.array([cx + mcp_x[f], cy - 0.16, 0.0])
@@ -69,6 +73,14 @@ def make_hand(pose="open", cx=0.5, cy=0.72):
         p[8] = m + [-0.025, -1.8 * seg, -0.06]
         p[3] = [cx - 0.075, cy - 0.17, -0.03]
         p[4] = p[8] + [-0.004, 0.004, 0]
+    if pose == "midpinch":
+        # middle finger bent forward, thumb tip touching the middle tip
+        m = p[9]
+        p[10] = m + [0, -seg, -0.01]
+        p[11] = m + [-0.01, -1.6 * seg, -0.035]
+        p[12] = m + [-0.02, -1.8 * seg, -0.06]
+        p[3] = [cx - 0.06, cy - 0.17, -0.03]
+        p[4] = p[12] + [-0.004, 0.004, 0]
     return p
 
 
@@ -747,6 +759,354 @@ def t9_render():
     return f"core + shield frames render ({ms:.0f} ms/frame on this machine, not your PC)"
 
 
+# ====================================================================== Stage 10 NEXUS
+def t10_imports():
+    import nexus_hud, pc_control, powers, voice  # noqa: F401
+    return "voice, pc_control, powers, nexus_hud import"
+
+
+def t10_voice_parse():
+    from voice import parse_line
+    cases = {
+        "CMD|quantix shield|0.9": "shield",
+        "CMD|computer open draw|0.8": "open:draw",
+        "CMD|shield|0.9": None,                    # wake word missing
+        "CMD|quantix shield|0.2": None,            # not confident
+        "CMD|quantix bananas|0.9": None,           # not a command
+        "READY|en-US": None,
+        "CMD|Quantix Freeze Time|0,77": "freeze",   # comma decimal (some Windows locales)
+    }
+    for line, want in cases.items():
+        r = parse_line(line)
+        got = r[0] if r else None
+        if got != want:
+            raise AssertionError(f"{line!r}: got {got}, want {want}")
+    return f"{len(cases)} lines parsed correctly (wake word + confidence enforced)"
+
+
+def t10_voice_to_app():
+    from voice import VoiceControl
+    sim = Sim(energy=True)
+    sim.app.voice = VoiceControl(enabled=False)
+    sim.app.voice.inject("shield")
+    sim.rest(2)
+    on = sim.app.energy.shield_on
+    sim.rest(int(30 * 1.5))
+    still = sim.app.energy.shield_on
+    sim.rest(int(30 * 2.2))
+    off = not sim.app.energy.shield_on
+    sim.app.voice.inject("open draw")
+    sim.rest(2)
+    drawn = sim.app.wm.is_open("draw")
+    if not (on and still and off and drawn):
+        raise AssertionError(f"shield on {on}, held {still}, off {off}, draw open {drawn}")
+    heard = sim.app.voice.last_heard
+    return f"'QUANTIX SHIELD' -> shield for 3 s then off; 'QUANTIX OPEN DRAW' opened Draw (heard: {heard})"
+
+
+def t10_all_commands():
+    from voice import PHRASES
+    import main
+    sim = Sim(energy=True)
+    sim.app.voice = None
+    cmds = sorted(set(PHRASES.values()) | set(main.NEW_KEYS.values()) - {"voice_toggle"})
+    for c in cmds:
+        sim.app.command(c, sim.t)
+        sim.rest(3)
+    sim.app.command("pc_off", sim.t)
+    sim.rest(3)
+    return f"{len(cmds)} commands run without errors"
+
+
+def _pc_sim():
+    sim = Sim(energy=True)
+    sim.app.command("pc_on", sim.t)
+    return sim, sim.app.pc
+
+
+def t10_pc_cursor_click_drag():
+    sim, pc = _pc_sim()
+    be = pc.be
+    sim.point(300, 200, 0.6)
+    p1 = be.cursor
+    sim.point(900, 450, 0.8)
+    p2 = be.cursor
+    if not (p2[0] > p1[0] + 500 and p2[1] > p1[1] + 200):
+        raise AssertionError(f"cursor {p1} -> {p2}")
+    n0 = len(be.log)
+    sim.step(sim.pinch_at(900, 450), 6)                  # quick pinch = click on the spot
+    held = be.cursor
+    sim.point(900, 450, 0.3)
+    click_ok = pc.stats["clicks"] == 1 and math.hypot(held[0] - p2[0], held[1] - p2[1]) < 30
+    sim.step(sim.pinch_at(900, 450), 4)                  # pinch, then move = drag
+    sim.step(sim.pinch_at(700, 300), 15)
+    dragged = be.cursor
+    sim.point(700, 300, 0.4)
+    ev = [e[1] for e in be.log[n0:] if e[0] == "mouse"]
+    if not (click_ok and ev == [2, 4, 2, 4] and dragged[0] < held[0] - 250 and not pc.down):
+        raise AssertionError(f"click ok {click_ok}, mouse {ev}, drag {held}->{dragged}, down {pc.down}")
+    return (f"cursor {p1} -> {p2}; pinch clicks on the spot (cursor held still); "
+            f"pinch + move drags to {dragged}; button released")
+
+
+def t10_pc_smooth_and_jitter():
+    from pc_control import DryBackend, PCLink
+    import time
+    pc = PCLink(DryBackend(), threaded=True)
+    pc.start(0.0)
+    pc.cursor.set_target(100, 100, snap=True)
+    time.sleep(0.05)
+    pc.cursor.set_target(900, 500)
+    time.sleep(0.25)
+    moves = [e for e in pc.be.log if e[0] == "move"]
+    pc.stop()
+    steps = len(moves)
+    end = moves[-1][1:]
+    # jitter: noisy fingertip held still
+    sim, pc2 = _pc_sim()
+    rng = np.random.default_rng(5)
+    xs = []
+    for i in range(60):
+        lm = make_hand("point", cx=0.535, cy=0.86)
+        lm[:, :2] += rng.normal(0, 0.0015, (21, 2))
+        sim.step(lm)
+        xs.append(pc2.be.cursor)
+    jit = float(np.std(np.diff(np.array(xs[20:], float), axis=0)))
+    if not (steps >= 15 and abs(end[0] - 900) < 15 and jit < 3.0):
+        raise AssertionError(f"glide steps {steps}, end {end}, jitter {jit:.2f} px")
+    return f"cursor glides in {steps} small steps (125 Hz thread); held-still jitter {jit:.2f} px/frame on a 1920 px screen"
+
+
+def t10_pc_gestures():
+    sim, pc = _pc_sim()
+    be = pc.be
+    sim.point(600, 300, 0.4)
+    sim.step(make_hand("midpinch", cx=0.5, cy=0.8), 10)        # right click
+    rc = [e for e in be.log if e[0] == "mouse" and e[1] == 0x0008]
+    sim.point(600, 300, 0.3)
+    for i in range(30):                                         # V-sign held above the start
+        sim.step(make_hand("vsign", cx=0.5, cy=0.8 - min(i, 8) * 0.012))
+    wheel = sum(e[2] for e in be.log if e[0] == "mouse" and e[1] == 0x0800)
+    sim.point(600, 300, 0.3)
+    for i in range(10):                                         # thumb + pinky moving up
+        sim.step(make_hand("shaka", cx=0.5, cy=0.8 - 0.012 * i))
+    vol_up = pc.stats["volume"]
+    sim.point(600, 300, 0.3)
+    sim.step(make_hand("three", cx=0.5, cy=0.8), 4)
+    for i in range(8):                                          # 3 fingers flick up
+        sim.step(make_hand("three", cx=0.5, cy=0.8 - 0.03 * i))
+    tv = pc.stats["task_view"]
+    if not (len(rc) == 1 and wheel > 0 and vol_up >= 2 and tv == 1):
+        raise AssertionError(f"right clicks {len(rc)}, wheel {wheel}, volume steps {vol_up}, task view {tv}")
+    return f"thumb+middle = 1 right click; V-sign held up scrolls ({wheel} units); thumb+pinky up = volume +{vol_up}; 3-finger flick = Task View"
+
+
+def t10_pc_scroll_exit_safety():
+    sim, pc = _pc_sim()
+    be = pc.be
+    sim.step(sim.pinch_at(600, 300), 6)
+    sim.step(None, 20)                                    # hand lost while pressing
+    released = not pc.down
+    sim.point(600, 300, 0.4)
+    be.cursor = (be.cursor[0] + 300, be.cursor[1])        # someone moves the real mouse
+    sim.point(620, 300, 0.2)
+    paused = pc.status.startswith("PAUSED")
+    sim.point(620, 300, config.PC_PAUSE_SECONDS + 0.1)
+    sim.step(make_hand("fist", cx=0.5, cy=0.75), int(30 * 1.8))
+    if not (released and paused and not pc.active):
+        raise AssertionError(f"released {released}, paused {paused}, active {pc.active}")
+    return "button released on hand loss, real mouse pauses hand control, fist 1.5 s exits"
+
+
+def _fist_then_open(sim, push):
+    sim.step(make_hand("fist", cx=0.55, cy=0.8), 15)
+    lm = make_hand("open", cx=0.55, cy=0.8)
+    for i in range(6):
+        k = 1 + (0.25 * (i + 1) / 6 if push else 0)
+        sim.step(scale_hand(lm, k))
+    sim.step(scale_hand(lm, 1.25 if push else 1.0), 30)
+
+
+def t10_blast():
+    sim = Sim(energy=True)
+    _fist_then_open(sim, push=True)
+    a = sim.app.blast.count
+    summons_after_blast = sim.app.energy.stats["summons"]
+    sim2 = Sim(energy=True)
+    _fist_then_open(sim2, push=False)
+    b = sim2.app.blast.count
+    summon_normal = sim2.app.energy.stats["summons"]
+    if not (a == 1 and summons_after_blast == 0 and b == 0 and summon_normal == 1):
+        raise AssertionError(f"push blast {a}, summons {summons_after_blast}; plain open blast {b}, summons {summon_normal}")
+    return "fist -> punch open = 1 blast (no core); fist -> open without push = normal core summon"
+
+
+def t10_hologram():
+    sim = Sim(energy=True)
+    sim.app.command("hologram", sim.t)
+    h = sim.app.holo
+    sim.step(make_hand("open", cx=0.62, cy=0.8), 10, second=make_hand("open", cx=0.38, cy=0.8))
+    r1 = h.radius
+    for i in range(20):
+        d = 0.12 + 0.01 * i
+        sim.step(make_hand("open", cx=0.5 + d, cy=0.8), second=make_hand("open", cx=0.5 - d, cy=0.8))
+    r2 = h.radius
+    shield = sim.app.energy.shield_on
+    if not (h.controlled and r2 > r1 * 1.3 and not shield):
+        raise AssertionError(f"controlled {h.controlled}, radius {r1:.0f}->{r2:.0f}, shield {shield}")
+    return f"two hands scale the hologram {r1:.0f}->{r2:.0f} px; no shield while the hologram is on"
+
+
+def t10_freeze():
+    sim = Sim(energy=False)
+    sim.bg = np.full((H, W, 3), 90, np.uint8)
+    sim.rest(2)
+    sim.app.command("freeze", sim.t)
+    sim.bg = np.full((H, W, 3), 200, np.uint8)            # the live camera changes
+    sim.rest(10)
+    frozen = sim.app.freeze.active(sim.t) and sim.app.freeze.background(sim.bg, sim.t) is not sim.bg
+    sim.rest(int(30 * config.FREEZE_SECONDS))
+    live = sim.app.freeze.background(sim.bg, sim.t) is sim.bg
+    if not (frozen and live):
+        raise AssertionError(f"frozen {frozen}, live again {live}")
+    return f"camera image frozen for {config.FREEZE_SECONDS:.0f} s, then live again"
+
+
+def t10_render_all():
+    import time
+    sim = Sim(energy=True)
+    sim.app.command("hologram", sim.t)
+    sim.app.command("tutorial", sim.t)
+    sim.app.command("freeze", sim.t)
+    sim.app.command("blast", sim.t)
+    sim.step(make_hand("open", cx=0.6, cy=0.8), 10)
+    sim.app.command("tutorial", sim.t)
+    sim.app.command("pc_on", sim.t)
+    t0 = time.perf_counter()
+    out = sim.step(make_hand("point", cx=0.6, cy=0.8), 20)
+    ms = (time.perf_counter() - t0) / 20 * 1000
+    sim.app.command("screenshot", sim.t)
+    sim.rest(2)
+    if out.shape != (H, W, 3) or sim.app.last_shot != "test":
+        raise AssertionError("render / screenshot failed")
+    return f"hologram + blast + freeze + guide + PC LINK render ({ms:.0f} ms/frame here, not your PC)"
+
+
+def _two_palms(sim, k=1.0, n=1):
+    a, b = make_hand("open", cx=0.66, cy=0.8), make_hand("open", cx=0.34, cy=0.8)
+    sim.step(scale_hand(a, k), n, second=scale_hand(b, k))
+
+
+def t101_dragon_fire():
+    sim = Sim(energy=True)
+    f = sim.app.fire
+    _two_palms(sim, 1.0, 20)                              # hold both palms: shield, no fire
+    shield = sim.app.energy.shield_on
+    no_fire = not f.firing
+    for i in range(7):                                    # push towards the camera
+        _two_palms(sim, 1 + 0.3 * (i + 1) / 7)
+    started = f.firing and f.count == 1 and not sim.app.energy.shield_on
+    t0 = sim.t
+    while f.firing and sim.t - t0 < 6:                    # keep the palms open the whole time
+        _two_palms(sim, 1.3)
+    dur = sim.t - t0
+    _two_palms(sim, 1.3, 30)                              # still open: no second burst
+    once = f.count == 1
+    sim.step(make_hand("fist", cx=0.66, cy=0.8), 20)      # close hands, then push again
+    _two_palms(sim, 1.0, 12)
+    for i in range(7):
+        _two_palms(sim, 1 + 0.3 * (i + 1) / 7)
+    again = f.count == 2
+    if not (shield and no_fire and started and 2.8 <= dur <= 3.2 and once and again
+            and sim.app.energy.stats["summons"] == 0):
+        raise AssertionError(f"shield {shield}, no fire before {no_fire}, started {started}, "
+                             f"lasted {dur:.2f}s, once {once}, again {again}, summons {sim.app.energy.stats['summons']}")
+    return f"push = one burst of {dur:.1f} s even with palms held open; next burst only after closing the hands"
+
+
+# ====================================================================== Stage 11 LAB
+def t11_physics():
+    sim = Sim(energy=False)
+    ph = sim.app.phys
+    sim.app.command("gravity", sim.t)
+    y0 = {o.id: o.y for o in sim.app.scene.objects}
+    sim.rest(60)                                            # 2 s: everything falls and settles
+    x0, yb0, x1, yb1 = sim.app.scene.bounds
+    fell = all(o.y > y0[o.id] + 50 for o in sim.app.scene.objects)
+    on_floor = all(abs(o.y - (yb1 - ph.radius(o))) < 4 for o in sim.app.scene.objects)
+    bounces = ph.stats["bounces"]
+    # throw: grab the sphere, move fast to the left, let go
+    o = [q for q in sim.app.scene.objects if q.kind == "sphere"][0]
+    sim.step(sim.pinch_at(o.x, o.y), 6)
+    px, py = o.x, o.y
+    for i in range(6):                                      # swing to the left ...
+        px, py = px - 35, py - 20
+        sim.step(sim.pinch_at(px, py))
+    for i in range(6):                                      # ... and open the hand while still moving
+        px -= 35
+        sim.step(make_hand("open", cx=px / W, cy=py / H + 0.2))
+    vx = ph.bodies[o.id].vx
+    sim.rest(20)
+    no_overlap = True
+    objs = [q for q in sim.app.scene.objects if q.dying is None]
+    for i in range(len(objs)):
+        for j in range(i + 1, len(objs)):
+            d = math.hypot(objs[i].x - objs[j].x, objs[i].y - objs[j].y)
+            if d < (ph.radius(objs[i]) + ph.radius(objs[j])) * 0.8:
+                no_overlap = False
+    sim.app.command("blast", sim.t)
+    sim.rest(2)
+    moved = max(math.hypot(ph.bodies[q.id].vx, ph.bodies[q.id].vy) for q in objs)
+    if not (fell and on_floor and bounces > 0 and vx < -300 and no_overlap and moved > 300):
+        raise AssertionError(f"fell {fell}, floor {on_floor}, bounces {bounces}, throw vx {vx:.0f}, "
+                             f"no overlap {no_overlap}, blast speed {moved:.0f}")
+    return (f"objects fall and rest on the floor ({bounces} hard bounces), thrown at {abs(vx):.0f} px/s, "
+            f"no overlaps, blast pushes them ({moved:.0f} px/s)")
+
+
+def t11_zero_g_and_modes():
+    sim = Sim(energy=False)
+    sim.app.command("zerog", sim.t)
+    sim.rest(30)
+    x0, y0, x1, y1 = sim.app.scene.bounds
+    inside = all(x0 <= o.x <= x1 and y0 <= o.y <= y1 for o in sim.app.scene.objects)
+    sim.app.command("physics_off", sim.t)
+    p = [(o.x, o.y) for o in sim.app.scene.objects]
+    sim.rest(20)
+    still = all(math.hypot(o.x - a, o.y - b) < 2 for o, (a, b) in zip(sim.app.scene.objects, p))
+    if not (inside and still):
+        raise AssertionError(f"inside {inside}, stays put after OFF {still}")
+    return "zero-g keeps objects floating inside the workspace; OFF leaves them where they are"
+
+
+def t11_particles_env():
+    import time
+    out = {}
+    sim = Sim(energy=False)
+    for mode in ("swarm", "galaxy", "smoke"):
+        sim.app.command(mode, sim.t)
+        for i in range(10):
+            sim.step(make_hand("point", cx=0.4 + 0.02 * i, cy=0.8))
+        t0 = time.perf_counter()
+        for i in range(10):
+            sim.step(make_hand("pinch", cx=0.6 - 0.01 * i, cy=0.8))
+        out[mode] = (time.perf_counter() - t0) / 10 * 1000
+    lab = sim.app.lab
+    tip = sim.app.gf.pts[8]
+    d = np.median(np.linalg.norm(lab.sp - tip[:2].astype(np.float32), axis=1)) if lab.mode == "SWARM" else None
+    smoke = float(lab.dens.sum())
+    sim.app.command("particles_off", sim.t)
+    sim.app.command("env", sim.t)                       # env is on by default -> off
+    sim.app.command("env", sim.t)                       # and back on (glitch)
+    t0 = time.perf_counter()
+    sim.rest(10)
+    env_ms = (time.perf_counter() - t0) / 10 * 1000
+    if not (smoke > 1.0 and sim.app.env.on):
+        raise AssertionError(f"smoke density {smoke:.1f}, env on {sim.app.env.on} {d}")
+    return ("swarm / galaxy / smoke react to the hand; ms/frame here: " +
+            ", ".join(f"{k} {v:.0f}" for k, v in out.items()) + f", environment {env_ms:.0f}")
+
+
 if __name__ == "__main__":
     for name, fn in [
         ("Module imports", t_imports),
@@ -786,10 +1146,26 @@ if __name__ == "__main__":
         ("S9.1 wink detection logic", t91_wink_logic),
         ("S9.1 wink -> visor scan", t91_visor_render),
         ("S9 rendering", t9_render),
+        ("S10 module imports", t10_imports),
+        ("S10 voice phrase parsing", t10_voice_parse),
+        ("S10 voice -> actions", t10_voice_to_app),
+        ("S10 every voice/key command runs", t10_all_commands),
+        ("S10 PC LINK cursor + click + drag", t10_pc_cursor_click_drag),
+        ("S10 PC LINK safety / exit", t10_pc_scroll_exit_safety),
+        ("S10.2 PC LINK smooth cursor", t10_pc_smooth_and_jitter),
+        ("S10.2 PC LINK right click / scroll / volume / task view", t10_pc_gestures),
+        ("S10 repulsor blast", t10_blast),
+        ("S10 two-hand hologram", t10_hologram),
+        ("S10 time freeze", t10_freeze),
+        ("S10 rendering (all new effects)", t10_render_all),
+        ("S10.1 dragon fire: one 3 s burst", t101_dragon_fire),
+        ("S11 physics: gravity, floor, throw, collisions, blast", t11_physics),
+        ("S11 zero-g + physics off", t11_zero_g_and_modes),
+        ("S11 particle lab + sci-fi environment", t11_particles_env),
     ]:
         check(name, fn)
 
-    print("\nQUANTIX SELF TEST (Stage 7 + 8 + 9)")
+    print("\nQUANTIX SELF TEST (Stage 7 + 8 + 9 + 10)")
     print("-" * 60)
     for ok, name, detail in RESULTS:
         print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}")

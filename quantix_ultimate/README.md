@@ -1,4 +1,40 @@
-# QUANTIX ULTIMATE - Stage 9: Iron Protocol (Virtual Computer + Energy Core)
+# QUANTIX ULTIMATE - Stage 11: LAB (sci-fi room, physics, particle simulations)
+
+## Stage 11 LAB - what's new
+
+| Feature | How |
+|---|---|
+| Sci-fi environment (on by default) | Holographic floor grid sliding towards you, light shafts, holo rings around you (follow your face), radar with your hands / objects as blips, live bar graphs, glitch when switched. Key `J` / "QUANTIX ENVIRONMENT". |
+| Physics | Key `Y` / "QUANTIX GRAVITY" / "QUANTIX ZERO GRAVITY" / "QUANTIX PHYSICS OFF". Objects fall, bounce off the walls and each other and spin. PINCH an object, swing, open the hand = throw. Blast, dragon flame, energy pulses and throws push them. |
+| Particle lab | Key `Z` cycles SWARM -> GALAXY -> SMOKE -> OFF, or say "QUANTIX SWARM / GALAXY / SMOKE / PARTICLES OFF". Swarm: 1 400 particles orbit your fingertip (pinch = pull in, open palm = burst). Galaxy: 3 200-star spiral, sweep your hand to spin it, pinch to move it. Smoke: real-time fluid you stir with your finger. |
+
+---
+
+# Stage 10: NEXUS (voice, PC LINK, new powers)
+
+## Stage 10 NEXUS - what's new
+
+| Feature | How |
+|---|---|
+| Voice commands (offline, built into Windows) | Say "QUANTIX" + command: SHIELD, HOLOGRAM, FREEZE TIME, BLAST, OPEN DRAW / NOTES / KEYBOARD / CALCULATOR, CLOSE ALL, SUMMON CORE, VISOR SCAN, MOUSE ON / OFF, VOLUME UP / DOWN, MUTE, PLAY, BRIGHTNESS UP / DOWN, SCREENSHOT, DEMO MODE, HELP. Key `N` turns voice on/off. |
+| PC LINK - your hand is the real mouse | Key `P`, F8 (works from any window) or "QUANTIX MOUSE ON". Point = move cursor, pinch = click / drag, V-sign up/down = scroll, fast swipe = Alt+Tab. Leave: fist 1.5 s, F8 or "QUANTIX MOUSE OFF". QUANTIX shrinks to a small always-on-top window. Touching the real mouse pauses hand control. |
+| Repulsor blast | Make a fist, then punch the hand open towards the camera. Key `B` / "QUANTIX BLAST". Knocks the 3D objects back. |
+| Hologram | Key `G` / "QUANTIX HOLOGRAM". Raise both hands: spread = bigger, tilt = rotate, move = drag. |
+| Time freeze | Key `T` / "QUANTIX FREEZE TIME". The camera image freezes for 4 s, only your hand skeleton moves. |
+| Gesture guide | Key `U` / "QUANTIX HELP". |
+| Screenshot | Key `S` / "QUANTIX SCREENSHOT" -> `quantix_ultimate\captures\`. |
+| Dragon flame (10.1) | Show BOTH open palms, then push them towards the camera: fire pours out of your hands while you keep them open; close the hands to stop. Key `X` / "QUANTIX DRAGON FIRE". |
+| Faster (10.1) | The hand / face AI now runs in a background thread while the picture is drawn, and the drawing itself is ~35 % cheaper. |
+| Faster tracking | The hand / face models get a 640 px copy of each frame (`DETECT_WIDTH` in config.py). |
+| Sharper recordings | `main.py --hd` draws the interface at 1920x1080 (needs a faster PC). |
+
+Voice uses Windows' own speech recogniser (System.Speech): no install, no internet.
+If it shows VOICE OFF (NO RECOGNIZER), add English speech in Windows Settings >
+Time & language > Speech. Stage 9 is copied in `backups\stage9\`. Self test: 48 checks.
+
+---
+
+# Stage 9: Iron Protocol (Virtual Computer + Energy Core)
 
 A camera-based virtual computer interface controlled with one hand: floating
 glass windows, a virtual keyboard, notes, drawing, a calculator, 3D objects and

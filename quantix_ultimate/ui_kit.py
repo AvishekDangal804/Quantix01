@@ -84,7 +84,8 @@ def glass(frame, rect, r, tint=None, opacity=0.62, blur=True):
         return
     roi = frame[y:y + h, x:x + w]
     if blur:
-        small = cv2.resize(roi, (max(1, w // 6), max(1, h // 6)), interpolation=cv2.INTER_AREA)
+        half = cv2.resize(roi, (max(1, w // 2), max(1, h // 2)), interpolation=cv2.INTER_LINEAR)
+        small = cv2.resize(half, (max(1, w // 6), max(1, h // 6)), interpolation=cv2.INTER_LINEAR)
         src = cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
     else:
         src = roi

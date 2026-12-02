@@ -116,6 +116,8 @@ class EnergySystem:
         self.shield_center = None
         self.shield_r = 0.0
         self.shield_t0 = 0.0
+        self.shield_hold_until = 0.0        # Stage 10: voice shield stays up without two palms
+        self.shield_block = False           # Stage 10: hologram uses two hands, no shield then
         self.stats = {"summons": 0, "throws": 0, "pulses": 0, "shields": 0}
 
     # ------------------------------------------------------------------ helpers
@@ -342,7 +344,8 @@ class EnergySystem:
 
     def _update_shield(self, gf, second_landmarks, five, now, ev):
         self.second.update(second_landmarks, self.w, self.h, now)
-        both = five and self.second.five_open and self.second.pts is not None
+        both = (five and self.second.five_open and self.second.pts is not None
+                and not self.shield_block)
         if both:
             self.both_since = self.both_since or now
             self.notboth_since = None
@@ -354,7 +357,8 @@ class EnergySystem:
             self.armed = False                  # lowering one hand must not summon a core
             self.stats["shields"] += 1
             ev.append("shield_on")
-        if self.shield_on and not both and now - self.notboth_since >= config.SHIELD_RELEASE:
+        if (self.shield_on and not both and now >= self.shield_hold_until
+                and now - max(self.notboth_since, self.shield_hold_until) >= config.SHIELD_RELEASE):
             self.shield_on = False
             ev.append("shield_off")
         if both:
@@ -411,6 +415,50 @@ class EnergySystem:
                 ev.append("reset")
         self.shockwaves = [x for x in self.shockwaves if now - x[2] < 0.7]
         self.pulses = [x for x in self.pulses if now - x[2] < 1.0]
+
+    # ------------------------------------------------------------------ Stage 10 (voice)
+    def force_summon(self, now, pos=None):
+        """Summon the core without the open-palm gesture. True if it appeared."""
+        if self.state != DORMANT or self.shield_on:
+            return False
+        p = np.array(pos if pos is not None else (self.w * 0.5, self.h * 0.45), float)
+        self._set(SUMMONING, now)
+        self.pos = p
+        self.vel[:] = 0
+        self.armed = False
+        self.charge = 0.0
+        self.trail.clear()
+        self.prev_roll = None
+        self.last_hand = now                # give the hand time to appear
+        self.stats["summons"] += 1
+        return True
+
+    def dismiss(self, now):
+        if self.core_visible and self.state not in (VANISH, DISSIPATE):
+            self._set(DISSIPATE, now)
+            return True
+        return False
+
+    def force_shield(self, now, center, radius, seconds):
+        """Raise the shield for a few seconds (voice command)."""
+        was = self.shield_on
+        self.shield_on = True
+        if not was:
+            self.shield_t0 = now
+            self.stats["shields"] += 1
+        self.shield_center = np.array(center, float)
+        self.shield_r = float(radius)
+        self.shield_hold_until = now + seconds
+        self.notboth_since = now
+        self.armed = False
+        return not was
+
+    def drop_shield(self, now):
+        self.shield_hold_until = 0.0
+        if self.shield_on:
+            self.shield_on = False
+            return True
+        return False
 
     # ------------------------------------------------------------------ readouts
     def readout(self):

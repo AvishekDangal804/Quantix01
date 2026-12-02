@@ -301,21 +301,26 @@ class Scene:
         return pts.astype(np.int32), z
 
     def _edges(self, frame, glow, pts, z, edges, color, width, glow_w):
+        """Stage 10: edges drawn in 4 depth bands with one polylines call each
+        (same look as before, far fewer OpenCV calls -> faster)."""
         if not len(edges):
             return
-        e = np.array(edges)
+        e = np.asarray(edges)
         zs = (z[e[:, 0]] + z[e[:, 1]]) / 2
-        order = np.argsort(zs)                           # back to front
         zmin, zmax = z.min(), z.max()
         span = max(zmax - zmin, 1e-6)
-        for idx in order:
-            a, b = e[idx]
-            depth = (zs[idx] - zmin) / span               # 0 back .. 1 front
-            k = 0.35 + 0.65 * depth
+        depth = (zs - zmin) / span                          # 0 back .. 1 front
+        band = np.minimum((depth * 4).astype(int), 3)
+        segs = np.stack([pts[e[:, 0]], pts[e[:, 1]]], 1).astype(np.int32)   # (n, 2, 2)
+        for b in range(4):                                  # back to front
+            sel = segs[band == b]
+            if not len(sel):
+                continue
+            k = 0.35 + 0.65 * (b + 0.5) / 4
             col = tuple(int(c * k) for c in color)
-            p1, p2 = tuple(pts[a]), tuple(pts[b])
-            cv2.line(glow, p1, p2, col, glow_w, cv2.LINE_AA)
-            cv2.line(frame, p1, p2, col, width, cv2.LINE_AA)
+            lines = list(sel)
+            cv2.polylines(glow, lines, False, col, glow_w, cv2.LINE_8)    # blurred later: no AA needed
+            cv2.polylines(frame, lines, False, col, width, cv2.LINE_AA)
 
     def draw(self, frame, glow, now, text_fn=None):
         s = self.s

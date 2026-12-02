@@ -191,3 +191,53 @@ WINK_CLOSED = 0.55             # eye-blink score at or above = eye closed
 WINK_OPEN = 0.30               # the other eye's score must stay at or below this
 WINK_HOLD = 0.15               # seconds the wink must last (ignores glitches)
 WINK_COOLDOWN = 2.8            # seconds before another wink can trigger
+
+# ---------------------------------------------------------------- Stage 10 NEXUS
+WINDOW_NAME_10 = "QUANTIX - NEXUS (STAGE 10)"
+DETECT_WIDTH = 640             # hand/face models get a smaller copy of the frame (faster, same accuracy)
+# voice (built-in Windows speech, offline)
+VOICE_ENABLED = True
+VOICE_REQUIRE_WAKE = True      # say "QUANTIX ..." (or "computer ...") before a command
+VOICE_MIN_CONFIDENCE = 0.55
+# PC LINK (hand -> real mouse)
+PC_ACTIVE_BOX = (0.18, 0.14, 0.82, 0.70)   # part of the camera image mapped to the whole screen
+PC_CLICK_LOOKBACK = 0.12       # pinch clicks where the finger was this long before the pinch
+PC_EXIT_FIST = 1.5             # hold a fist this long to leave PC LINK
+PC_MOUSE_OVERRIDE_PX = 40      # real mouse moved this far -> pause hand control
+PC_PAUSE_SECONDS = 1.5
+PC_MINI_WINDOW = True          # QUANTIX shrinks to a small always-on-top window in PC LINK
+PC_MINI_SIZE = (640, 360)
+# powers
+BLAST_FIST_MIN = 0.2           # fist held at least this long ...
+BLAST_FIST_MAX = 1.5           # ... and at most this long (longer = dismiss / rotate)
+BLAST_OPEN_WINDOW = 0.45       # then the hand must be fully open within this time
+BLAST_PUSH_GROWTH = 1.12       # ... while pushing towards the camera (palm looks 12 % bigger)
+BLAST_COOLDOWN = 0.8
+FREEZE_SECONDS = 4.0
+VOICE_SHIELD_SECONDS = 3.0     # "QUANTIX SHIELD" without raising two hands
+CAPTURES_DIR = APP_DIR / "captures"
+# Stage 10.1: dragon fire (two open palms pushed towards the camera)
+FIRE_PUSH_WINDOW = 0.45        # seconds analysed for the push
+FIRE_PUSH_GROWTH = 1.15        # both palms must look 15 % bigger (moving towards the camera)
+FIRE_SECONDS = 3.0             # one push = one 3-second burst (close the hands before the next one)
+FIRE_COOLDOWN = 1.0
+# Stage 10.2: smoother PC LINK + more gestures
+PC_FILTER_MIN_CUTOFF = 0.8     # cursor steadiness when the hand is still (lower = steadier)
+PC_FILTER_BETA = 0.012         # how fast it follows quick moves (higher = less lag)
+PC_GLIDE = 22.0                # 125 Hz cursor glide speed towards the hand
+PC_DRAG_START_PX = 45          # pinch + move this far (screen px) = drag instead of click
+PC_RIGHT_PINCH = 0.35          # thumb-to-middle-tip gap (palm sizes) for a right click
+PC_SCROLL_DEADZONE = 0.25      # V-sign: palm sizes from the start before scrolling begins
+PC_SCROLL_SPEED = 900          # wheel units per second at 1 palm size from the start (120 = 1 notch)
+PC_VOLUME_STEP = 0.22          # thumb+pinky: palm sizes of travel per volume step
+PC_FLICK_DIST = 1.0            # 3 fingers: palm sizes of quick travel for Task View / desktop
+
+# ---------------------------------------------------------------- Stage 11 LAB
+ENV_ENABLED = True             # sci-fi room: floor grid, light shafts, holo rings, radar (key J)
+PHYS_GRAVITY = 1400            # px/s^2 at 720p (key Y: OFF -> GRAVITY -> ZERO-G)
+PHYS_RESTITUTION = 0.62        # bounciness 0..1
+PHYS_AIR_DRAG = 0.25
+PHYS_ZEROG_DRAG = 0.08
+PHYS_FLOOR_FRICTION = 0.97
+PHYS_THROW_GAIN = 1.15         # thrown objects keep this much of your hand speed
+PHYS_IMPACT_SPEED = 260        # px/s: harder hits throw sparks

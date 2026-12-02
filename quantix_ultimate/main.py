@@ -1,5 +1,7 @@
 """
-QUANTIX ULTIMATE - Stage 8: cinematic virtual computer (camera-based).
+QUANTIX ULTIMATE - Stage 10 NEXUS: cinematic virtual computer (camera-based).
+Stage 10 adds voice commands, PC LINK (hand = real mouse), repulsor blast,
+two-hand hologram, time freeze, a gesture guide and faster tracking.
 
     ..\\.venv\\Scripts\\python.exe main.py            normal mode
     ..\\.venv\\Scripts\\python.exe main.py --mode demo
@@ -8,9 +10,13 @@ QUANTIX ULTIMATE - Stage 8: cinematic virtual computer (camera-based).
 Keys: Q/Esc quit   SPACE skip boot   M mode   C clean UI   H hints   K keyboard
       1-6 open/close windows   R reset objects   L reset layout   F fullscreen   E energy
       V visor scan (same as winking one eye)
+      J sci-fi environment   Y gravity / zero-g   Z particle lab (swarm, galaxy, smoke)
+      X dragon fire   B blast   G hologram   T time freeze   P PC LINK (also F8)   N voice on/off
+      U gesture guide   S screenshot
 """
 
 import argparse
+import datetime
 import sys
 import time
 
@@ -28,6 +34,12 @@ from energy import EnergySystem
 from fx_energy import EnergyRenderer
 from face import WinkDetector
 from visor import Visor
+from nexus_hud import draw_pc_link, draw_tutorial, draw_voice_strip
+from pc_control import DryBackend, PCLink
+from powers import DragonFire, Hologram, RepulsorBlast, TimeFreeze
+from environment import Environment
+from particles_sim import ParticleLab
+from physics import PhysicsWorld
 from dock import ENTRIES as DOCK_ENTRIES, Dock
 from hud import HUD
 from sound import SoundFX
@@ -93,6 +105,14 @@ class App:
             "tog_energy": config.ENERGY_ENABLED,
             "tog_visor": config.FACE_ENABLED,
         }
+        # Stage 10 NEXUS
+        self.voice = None                           # VoiceControl, set by run()
+        self.pc = PCLink(DryBackend() if test_mode else None)
+        self.tutorial_on, self.tutorial_t = False, 0.0
+        self.window_requests = []                   # handled by run(): fullscreen, pc_mini, pc_restore
+        self.shot_pending = False
+        self.last_shot = None
+        self.last_out = None
         self.face_status = "OFF"                    # shown in the boot checks
         config.DWELL_TIME = config.DWELL_PRESETS["NORMAL"]
         self.ctx = Ctx(self)
@@ -126,6 +146,16 @@ class App:
         self.energy_fx = EnergyRenderer(w, h)
         self.visor = Visor(w, h)                    # Stage 9.1: wink -> visor scan
         self.wink = WinkDetector()
+        self.blast = RepulsorBlast(w, h)            # Stage 10 NEXUS powers
+        self.holo = Hologram(w, h)
+        self.freeze = TimeFreeze(w, h)
+        self.fire = DragonFire(w, h)                # Stage 10.1: kung-fu fire
+        self.fire_sound_t = -10.0
+        self.env = Environment(w, h)                # Stage 11 LAB
+        self.phys = PhysicsWorld(self.scene, s)
+        self.lab = ParticleLab(w, h)
+        self.last_face = None
+        self.impact_sound_t = -10.0
         self.boot = Boot(s, self.T)
         for wid in config.START_WINDOWS:
             if wid in self.wm.windows:
@@ -253,11 +283,13 @@ class App:
                 self.sound.play("open")
             elif e == "throw":
                 self.sound.play("swipe")
+                self.phys.impulse(en.pos[0], en.pos[1], 1500 * self.s, 0.4 * self.size[0])
                 self.fx.burst(en.pos[0], en.pos[1], n=40)
             elif e == "pulse":
                 self.sound.play("spawn")
-                x, y, _, _ = en.pulses[-1]
+                x, y, _, p = en.pulses[-1]
                 self.fx.burst(x, y, n=60)
+                self.phys.impulse(x, y, (1200 + 1600 * p) * self.s, 0.45 * self.size[0])
             elif e == "charge_full":
                 self.hud.toast("CORE CHARGE 100%", now, config.VIOLET)
                 self.sound.play("click")
@@ -310,13 +342,52 @@ class App:
 
         gf = self.engine.update(landmarks, now=now, hit_test=self.hit_test)
         booting = self.boot.active(now)
-        if not booting:                     # ignore gestures during the start-up sequence
+        self.raw_frame = frame
+        # Stage 10: voice commands and the global F8 key
+        if self.voice is not None and not booting:
+            for cmd, heard in self.voice.poll(now):
+                self.command(cmd, now)
+        if self.pc.hotkey_pressed():
+            self.command("pc_toggle", now)
+        pc_on = self.pc.active
+        if not booting and not pc_on:       # ignore gestures during the start-up sequence
             self.handle_events(gf, now)
         self.gf = gf
+        if pc_on:
+            for e in self.pc.update(gf, now, w, h):
+                if e == "click":
+                    self.sound.play("click")
+                elif e == "switch":
+                    self.hud.toast("NEXT WINDOW", now, config.VIOLET)
+                elif e == "right_click":
+                    self.sound.play("click")
+                    self.hud.toast("RIGHT CLICK", now, config.VIOLET)
+                elif e == "task_view":
+                    self.hud.toast("TASK VIEW", now, config.VIOLET)
+                elif e == "desktop":
+                    self.hud.toast("SHOW DESKTOP", now, config.VIOLET)
+                elif e == "paused":
+                    self.hud.toast("REAL MOUSE MOVED - HAND PAUSED", now, config.AMBER)
+                elif e == "exit":
+                    self._pc_stopped(now)
+        self.energy.shield_block = self.holo.active or self.fire.firing
         en_events = self.energy.update(gf, second, now, gf.events,
-                                       enabled=self.settings["tog_energy"] and not booting,
+                                       enabled=(self.settings["tog_energy"] and not booting and not pc_on
+                                                and not self.fire.firing),
                                        score=score)
         self.handle_energy(en_events, now)
+        fe = self.fire.detect(gf, self.energy.second, now,
+                              blocked=booting or pc_on or self.holo.active)
+        if fe == "start":
+            self._on_fire(now)
+        if self.fire.firing and now - self.fire_sound_t > 1.2:
+            self.sound.play("fire")
+            self.fire_sound_t = now
+        self.fire.update(dt, now)
+        if not booting and not pc_on and self.blast.detect(
+                gf, now, blocked=self.energy.core_visible or self.energy.shield_on):
+            self._on_blast(now)
+        self.holo.update(gf, self.energy.second, dt, now, blocked=pc_on)
         if self.settings["tog_visor"] and not booting:
             eye = self.wink.update(face, now)
             if eye is not None and not self.visor.active:
@@ -330,12 +401,231 @@ class App:
         v.progress = gf.dwell_progress
 
         self.scene.update(dt, now)
-        self.fx.update(dt)
+        self.last_face = face
+        frozen = self.freeze.active(now)
+        if not frozen:
+            self.phys.update(dt, now)
+            self.lab.update(gf, dt, now)
+            if self.fire.firing and self.phys.on:              # the flame blows objects away
+                a, b = self.fire.src
+                m = (a + b) / 2
+                self.phys.impulse(m[0], m[1], 2200 * self.s * dt, 0.5 * w)
+        for x, y, spd in self.phys.take_impacts():
+            self.fx.burst(x, y, n=int(min(30, spd / (40 * self.s))))
+            if now - self.impact_sound_t > 0.08:
+                self.sound.play("grab")
+                self.impact_sound_t = now
+        if not frozen:
+            self.fx.update(dt)
         self._metrics(gf)
-        out = self.render(frame, gf, now)
+        out = self.render(self.freeze.background(frame, now), gf, now)
+        self.last_out = out
+        if self.shot_pending:
+            self._save_screenshot(out, now)
         if captured_at is not None:
             self.latency_ms = (time.perf_counter() - captured_at) * 1000.0
         return out
+
+    # ------------------------------------------------------------------ Stage 10 NEXUS
+    def _on_blast(self, now):
+        x, y = self.blast.blasts[-1][:2]
+        if self.phys.on:
+            self.phys.impulse(x, y, 2600 * self.s, 0.6 * self.size[0])
+        else:
+            self.blast.push_objects(self.scene, x, y)
+        self.fx.burst(x, y, n=90)
+        self.rings.emit(x, y, now, radius=90)
+        self.energy.armed = False                    # the open hand must not also summon
+        self.hud.toast("REPULSOR BLAST", now)
+        self.sound.play("spawn")
+
+    def _on_fire(self, now):
+        if self.energy.drop_shield(now):
+            pass                                     # the shield turns into fire
+        self.energy.dismiss(now)
+        self.energy.armed = False
+        self.blast.shake_until = now + 0.35
+        self.hud.toast("DRAGON FLAME", now, config.AMBER)
+        self.sound.play("blast")
+        self.sound.play("fire")
+        self.fire_sound_t = now
+
+    def _pc_stopped(self, now):
+        self.hud.toast("PC LINK OFF", now, config.AMBER)
+        self.sound.play("close")
+        self.window_requests.append("pc_restore")
+
+    def _save_screenshot(self, img, now):
+        self.shot_pending = False
+        if self.test_mode:
+            self.last_shot = "test"
+            return
+        try:
+            config.CAPTURES_DIR.mkdir(exist_ok=True)
+            name = datetime.datetime.now().strftime("QUANTIX_%Y%m%d_%H%M%S.png")
+            path = config.CAPTURES_DIR / name
+            cv2.imwrite(str(path), img)
+            self.last_shot = str(path)
+            self.hud.toast(f"SAVED captures/{name}", now, config.GREEN)
+            print(f"Screenshot saved: {path}")
+        except Exception as exc:                     # noqa: BLE001
+            self.hud.toast("SCREENSHOT FAILED", now, config.AMBER)
+            print(f"Screenshot failed: {exc!r}")
+
+    def _palm_or_center(self):
+        gf = getattr(self, "gf", None)
+        if gf is not None and gf.center is not None:
+            return gf.center[0], gf.center[1]
+        return self.size[0] * 0.55, self.size[1] * 0.55
+
+    def command(self, cmd, now):
+        """One entry point for voice commands and the new keys."""
+        st, en, pc = self.settings, self.energy, self.pc
+        toast = lambda t, c=None: self.hud.toast(t, now, c)          # noqa: E731
+        if cmd.startswith("open:"):
+            wid = cmd[5:]
+            if wid in self.wm.windows:
+                if not self.wm.is_open(wid):
+                    self.wm.open(wid, now)
+                self.wm.focus(wid)
+                self.sound.play("open")
+                toast(f"{WINDOW_TITLES.get(wid, wid.upper())} OPENED")
+        elif cmd == "close_all":
+            for wid in list(self.wm.windows):
+                if self.wm.is_open(wid):
+                    self.wm.toggle(wid, now)
+            self.sound.play("close")
+            toast("ALL WINDOWS CLOSED")
+        elif cmd.startswith("mode:"):
+            self.set_mode(cmd[5:], now)
+        elif cmd == "summon":
+            if not st["tog_energy"]:
+                st["tog_energy"] = True
+            x, y = self._palm_or_center()
+            if en.force_summon(now, (x, y - config.CORE_HOVER_OFFSET * en.palm)):
+                self.handle_energy(["summon"], now)
+        elif cmd == "dismiss":
+            if en.dismiss(now):
+                self.sound.play("close")
+        elif cmd == "shield":
+            x, y = self.size[0] * 0.5, self.size[1] * 0.5
+            if en.force_shield(now, (x, y), self.size[1] * 0.36, config.VOICE_SHIELD_SECONDS):
+                self.handle_energy(["shield_on"], now)
+        elif cmd == "shield_off":
+            if en.drop_shield(now):
+                self.handle_energy(["shield_off"], now)
+        elif cmd == "visor":
+            if not self.visor.active:
+                self.trigger_visor(now)
+        elif cmd == "blast":
+            x, y = self._palm_or_center()
+            self.blast.fire(x, y, now)
+            self._on_blast(now)
+        elif cmd == "fire":
+            if not self.fire.firing:
+                gf = getattr(self, "gf", None)
+                if gf is not None and gf.center is not None and self.energy.second.center is not None:
+                    src = (gf.center[:2], self.energy.second.center[:2])
+                else:
+                    cx, cy = self._palm_or_center()
+                    src = ((cx - 90 * self.s, cy), (cx + 90 * self.s, cy))
+                self.fire.start(now, src)
+                self._on_fire(now)
+        elif cmd in ("hologram", "hologram_off"):
+            on = self.holo.toggle(now, on=False if cmd == "hologram_off" else None)
+            self.sound.play("open" if on else "close")
+            toast("HOLOGRAM ONLINE - RAISE BOTH HANDS" if on else "HOLOGRAM OFF")
+        elif cmd == "env":
+            on = self.env.toggle(now)
+            toast("SCI-FI ENVIRONMENT " + ("ON" if on else "OFF"))
+            self.sound.play("open" if on else "close")
+        elif cmd in ("gravity", "zerog", "physics_off", "physics_cycle"):
+            if cmd == "physics_cycle":
+                mode = self.phys.cycle()
+            else:
+                mode = self.phys.set_mode({"gravity": "GRAVITY", "zerog": "ZERO-G", "physics_off": "OFF"}[cmd])
+            toast(f"PHYSICS: {mode}" + ("  - PINCH, MOVE, LET GO TO THROW" if mode != "OFF" else ""))
+            self.sound.play("spawn" if mode != "OFF" else "close")
+        elif cmd in ("swarm", "galaxy", "smoke", "particles_off", "particles_cycle"):
+            if cmd == "particles_cycle":
+                mode = self.lab.cycle()
+            else:
+                mode = self.lab.set_mode({"swarm": "SWARM", "galaxy": "GALAXY", "smoke": "SMOKE",
+                                          "particles_off": "OFF"}[cmd])
+            toast(f"PARTICLE LAB: {mode}")
+            self.sound.play("open" if mode != "OFF" else "close")
+        elif cmd == "freeze":
+            if self.freeze.active(now):
+                self.freeze.stop(now)
+            else:
+                self.freeze.start(getattr(self, "raw_frame", np.zeros((self.size[1], self.size[0], 3), np.uint8)), now)
+                self.sound.play("boot")
+        elif cmd == "unfreeze":
+            self.freeze.stop(now)
+        elif cmd in ("pc_on", "pc_off", "pc_toggle"):
+            want = (not pc.active) if cmd == "pc_toggle" else (cmd == "pc_on")
+            if want and not pc.active:
+                pc.start(now)
+                self.tutorial_on = False
+                self.hud.toast("PC LINK ON - YOUR HAND IS THE MOUSE", now, config.GREEN)
+                self.sound.play("open")
+                self.window_requests.append("pc_mini")
+            elif not want and pc.active:
+                pc.stop()
+                self._pc_stopped(now)
+        elif cmd == "pc_click":
+            pc.left_click()
+        elif cmd == "pc_right_click":
+            pc.right_click()
+        elif cmd == "pc_double_click":
+            pc.double_click()
+        elif cmd in ("pc_scroll_up", "pc_scroll_down"):
+            pc.scroll(5 if cmd == "pc_scroll_up" else -5)
+        elif cmd.startswith("key:"):
+            pc.shortcut(cmd[4:])
+            toast(cmd[4:].replace("_", " ").upper(), config.VIOLET)
+        elif cmd.startswith("app:"):
+            ok = pc.open_app(cmd[4:])
+            toast(f"OPENING {cmd[4:].upper()}" if ok else "APP NOT FOUND", config.VIOLET if ok else config.AMBER)
+        elif cmd == "pc_switch":
+            pc.alt_tab()
+            toast("NEXT WINDOW", config.VIOLET)
+        elif cmd == "pc_desktop":
+            pc.show_desktop()
+        elif cmd in ("vol_up", "vol_down", "vol_mute"):
+            pc.volume({"vol_up": "up", "vol_down": "down", "vol_mute": "mute"}[cmd])
+            toast({"vol_up": "VOLUME UP", "vol_down": "VOLUME DOWN", "vol_mute": "MUTE"}[cmd])
+        elif cmd == "media_play":
+            pc.media("play")
+            toast("PLAY / PAUSE")
+        elif cmd == "media_next":
+            pc.media("next")
+            toast("NEXT TRACK")
+        elif cmd in ("bright_up", "bright_down"):
+            b = pc.set_brightness(20 if cmd == "bright_up" else -20)
+            toast(f"BRIGHTNESS {b}%")
+        elif cmd == "screenshot":
+            self.shot_pending = True
+            self.sound.play("click")
+        elif cmd == "tutorial":
+            self.tutorial_on = not self.tutorial_on
+            self.tutorial_t = now
+        elif cmd == "reset":
+            self.scene.reset_all(now)
+            toast("SCENE RESET")
+        elif cmd == "voice_toggle":
+            v = self.voice
+            if v is None:
+                toast("VOICE NOT AVAILABLE", config.AMBER)
+            elif v.status in ("LISTENING", "STARTING"):
+                v.stop()
+                toast("VOICE OFF")
+            else:
+                v.start()
+                toast("VOICE STARTING")
+        elif cmd == "fullscreen":
+            self.window_requests.append("fullscreen")
+        return True
 
     def _metrics(self, gf):
         fps = self.loop_fps.fps
@@ -354,11 +644,26 @@ class App:
         # fixed draw order (back to front)
         canvas = fx.background.apply(frame)
         glow = fx.new_glow()
+        face = self.last_face
+        fc = None
+        if face is not None:
+            fc = ((face.eye_a[0] + face.eye_b[0]) / 2, (face.eye_a[1] + face.eye_b[1]) / 2)
+        self.env.draw_back(canvas, glow, now, fc)
         if st["tog_particles"]:
             fx.particles.draw(canvas, glow, now)
         if st["tog_scan"]:
             fx_mod.scanline(canvas, glow, self.workspace, now, period=9.0, s=s)
         self.scene.draw(canvas, glow, now, self.T)
+        self.lab.draw(canvas, glow, now, self.T)
+        if self.env.on:
+            blips = [(o.x, o.y, config.CYAN) for o in self.scene.objects if o.dying is None]
+            if gf.center is not None:
+                blips.append((gf.center[0], gf.center[1], config.GREEN))
+            if self.energy.second.center is not None:
+                blips.append((self.energy.second.center[0], self.energy.second.center[1], config.GREEN))
+            if self.energy.core_visible:
+                blips.append((self.energy.pos[0], self.energy.pos[1], config.VIOLET))
+            self.env.draw_radar(canvas, glow, now, self.T, blips)
         fx.bursts.draw(canvas, glow, s)
         self.dock.draw(canvas, glow, self.ctx, self.wm.view)
         self.wm.draw(canvas, glow, self.ctx)
@@ -377,16 +682,29 @@ class App:
             st["tog_energy"] = False
             self.hud.toast("ENERGY EFFECTS OFF (ERROR)", now, config.AMBER)
         self.visor.draw(canvas, glow, now, self.T)
-        if st["tog_tag"]:
+        self.holo.draw(canvas, glow, now, self.T)
+        self.blast.draw(canvas, glow, now, self.T)
+        canvas = self.fire.draw(canvas, glow, now, self.T)
+        self.freeze.draw(canvas, glow, now, self.T)
+        if self.pc.active:
+            draw_pc_link(canvas, glow, self.T, s, self.pc, gf, now)
+        if st["tog_tag"] and not self.pc.active:
             self.hud.draw_gesture_tag(canvas, glow, gf, self.grab_kind)
         self.hud.draw_cursor(canvas, glow, gf, now)
         if st["tog_bloom"]:
             canvas = fx_mod.apply_bloom(canvas, glow)
+        canvas = self.blast.post(canvas, now)
+        canvas = self.env.glitch(canvas, now)
         self.hud.draw_top(canvas, glow, self.ctx, show_debug=not st["tog_clean"])
-        if st["tog_hints"]:
+        if not st["tog_clean"] or self.voice is not None and self.voice.last_heard:
+            draw_voice_strip(canvas, self.T, s, self.voice, now, self.hud.top_h)
+        if st["tog_hints"] and not self.pc.active:
             self.hud.draw_hints(canvas, energy=self.energy.core_visible if st["tog_energy"] else None)
         x0, _, x1, _ = self.workspace
         self.hud.draw_toasts(canvas, now, (x0 + x1) // 2)
+        if self.tutorial_on:
+            draw_tutorial(canvas, self.T, s, now, self.tutorial_t,
+                          self.voice.status if self.voice is not None else "OFF")
         if self.boot.active(now):
             canvas = self.boot.draw(canvas, now)
         return canvas
@@ -420,7 +738,7 @@ def show_message_until_quit(title, lines):
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description="QUANTIX ULTIMATE - Stage 8")
+    p = argparse.ArgumentParser(description="QUANTIX ULTIMATE - Stage 10 NEXUS")
     p.add_argument("--camera", type=int, default=config.CAMERA_INDEX)
     p.add_argument("--width", type=int, default=config.CAMERA_WIDTH)
     p.add_argument("--height", type=int, default=config.CAMERA_HEIGHT)
@@ -433,6 +751,9 @@ def parse_args(argv=None):
     p.add_argument("--video", default=None, help="video file instead of the webcam (testing)")
     p.add_argument("--no-energy", action="store_true", help="start with the energy abilities off")
     p.add_argument("--no-face", action="store_true", help="do not load face tracking (wink visor)")
+    p.add_argument("--no-voice", action="store_true", help="do not start voice commands")
+    p.add_argument("--hd", action="store_true",
+                   help="draw the interface at 1920x1080 (sharper recordings, needs a faster PC)")
     return p.parse_args(argv)
 
 
@@ -440,7 +761,7 @@ def run(argv=None):
     args = parse_args(argv)
     from tracker import HandAssigner, HandTracker
 
-    print("QUANTIX ULTIMATE - STAGE 8 (camera-based virtual interface)")
+    print("QUANTIX ULTIMATE - STAGE 10 NEXUS (camera-based virtual interface)")
     try:
         tracker = HandTracker(num_hands=2 if config.ENERGY_TWO_HANDS else config.NUM_HANDS)
     except FileNotFoundError as exc:
@@ -481,6 +802,10 @@ def run(argv=None):
             print(f"Face tracking could not start: {exc!r}")
     if not face_tracker:
         app.settings["tog_visor"] = False
+    if config.VOICE_ENABLED and not args.no_voice:
+        from voice import VoiceControl
+        app.voice = VoiceControl(enabled=True)
+        print(f"Voice: {app.voice.status}  (say: QUANTIX SHIELD / QUANTIX HELP)")
     mirror = config.MIRROR and not args.no_mirror
     win = config.WINDOW_NAME_8
     cv2.namedWindow(win, cv2.WINDOW_NORMAL)
@@ -490,13 +815,16 @@ def run(argv=None):
         cv2.setWindowProperty(win, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
 
     start = time.perf_counter()
-    last_id = -1
+    from pipeline import DetectPipeline
+    pipe = DetectPipeline(cam, tracker, face_tracker, mirror, start,
+                          want_face=lambda: app.settings["tog_visor"])
+    last_seq = 0
     last_good = time.perf_counter()
     try:
         while True:
-            fid, frame, arrived = cam.read_timed()
+            res = pipe.get(last_seq, timeout=0.05)
             stalled = not cam.running or time.perf_counter() - last_good > 2.0
-            if stalled:
+            if stalled and res is None:
                 # camera lost: show a message and try to reconnect every 2 seconds
                 img = message_screen("CAMERA SIGNAL LOST", ["Reconnecting...",
                                      "Check the cable or close other camera apps."],
@@ -508,28 +836,23 @@ def run(argv=None):
                 cam.stop()
                 cam = Camera(source, args.width, args.height, args.fps)
                 if cam.start():
+                    pipe.set_camera(cam)
                     last_good = time.perf_counter()
-                    last_id = -1
                 continue
-            if frame is None or fid == last_id:
+            if res is None:
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), 27):
                     break
                 continue
-            last_id = fid
+            last_seq, frame, hands, face, arrived, now, infer_ms = res
             last_good = time.perf_counter()
-            if mirror:
-                frame = cv2.flip(frame, 1)
-            now = time.perf_counter()
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            hands = tracker.detect(rgb, (now - start) * 1000.0)
-            app.inference_ms = tracker.last_inference_ms
+            fh, fw = frame.shape[:2]
+            app.inference_ms = infer_ms
             app.camera_fps = cam.fps
-            face = None
-            if face_tracker is not None and app.settings["tog_visor"]:
-                face = face_tracker.detect(rgb, (now - start) * 1000.0)
             primary, secondary = assigner.split(hands)
             landmarks = primary.landmarks if primary else None
+            if args.hd and fh < 1080:
+                frame = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_LINEAR)
             out = app.process(frame, landmarks, now, captured_at=arrived,
                               second=secondary.landmarks if secondary else None,
                               score=primary.score if primary else 1.0, face=face)
@@ -539,12 +862,17 @@ def run(argv=None):
             if key in (ord("q"), 27):
                 break
             if not handle_key(app, key, now):
-                fullscreen = not fullscreen
-                cv2.setWindowProperty(win, cv2.WND_PROP_FULLSCREEN,
-                                      cv2.WINDOW_FULLSCREEN if fullscreen else cv2.WINDOW_NORMAL)
+                app.window_requests.append("fullscreen")
+            for req in app.window_requests:
+                fullscreen = apply_window_request(win, req, fullscreen, app, cam)
+            app.window_requests.clear()
             if cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
                 break
     finally:
+        pipe.stop()
+        app.pc.stop()                       # never leave the mouse button pressed
+        if app.voice is not None:
+            app.voice.stop()
         cam.stop()
         tracker.close()
         if face_tracker is not None:
@@ -552,6 +880,36 @@ def run(argv=None):
         cv2.destroyAllWindows()
         print("QUANTIX SHUTDOWN")
     return 0
+
+
+def apply_window_request(win, req, fullscreen, app, cam):
+    """Fullscreen toggle and the small always-on-top window used in PC LINK."""
+    try:
+        if req == "fullscreen":
+            fullscreen = not fullscreen
+            cv2.setWindowProperty(win, cv2.WND_PROP_FULLSCREEN,
+                                  cv2.WINDOW_FULLSCREEN if fullscreen else cv2.WINDOW_NORMAL)
+        elif req == "pc_mini" and config.PC_MINI_WINDOW:
+            if fullscreen:
+                cv2.setWindowProperty(win, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_NORMAL)
+                fullscreen = False
+            mw, mh = config.PC_MINI_SIZE
+            cv2.resizeWindow(win, mw, mh)
+            cv2.moveWindow(win, app.pc.sw - mw - 24, app.pc.sh - mh - 90)
+            if hasattr(cv2, "WND_PROP_TOPMOST"):
+                cv2.setWindowProperty(win, cv2.WND_PROP_TOPMOST, 1)
+        elif req == "pc_restore" and config.PC_MINI_WINDOW:
+            if hasattr(cv2, "WND_PROP_TOPMOST"):
+                cv2.setWindowProperty(win, cv2.WND_PROP_TOPMOST, 0)
+            cv2.resizeWindow(win, cam.width or 1280, cam.height or 720)
+            cv2.moveWindow(win, 60, 40)
+    except cv2.error as exc:
+        print(f"[window] {req} not supported here: {exc}")
+    return fullscreen
+
+
+NEW_KEYS = {"j": "env", "y": "physics_cycle", "z": "particles_cycle", "x": "fire", "b": "blast", "g": "hologram", "t": "freeze", "p": "pc_toggle", "n": "voice_toggle",
+            "u": "tutorial", "s": "screenshot"}
 
 
 def handle_key(app, key, now):
@@ -586,6 +944,8 @@ def handle_key(app, key, now):
         app.hud.toast(f"ENERGY {'ON' if app.settings['tog_energy'] else 'OFF'}", now)
     elif ch == "f":
         return False
+    elif ch in NEW_KEYS:
+        app.command(NEW_KEYS[ch], now)
     return True
 
 
