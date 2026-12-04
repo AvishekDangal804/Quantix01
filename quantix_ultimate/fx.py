@@ -43,7 +43,8 @@ class Background:
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         d = np.sqrt(((xx - w / 2) / (w / 2)) ** 2 + ((yy - h / 2) / (h / 2)) ** 2)
         vig = np.clip(1.0 - 0.45 * d ** 2, 0.25, 1.0) * config.BACKGROUND_DIM
-        tint = np.array([1.08, 1.0, 0.9], np.float32)            # B, G, R
+        tint = (np.array([1.03, 1.0, 0.97], np.float32) if config.THEME == "glass"   # B, G, R
+                else np.array([1.08, 1.0, 0.9], np.float32))
         self.mask = np.clip(vig[..., None] * tint * 255, 0, 255).astype(np.uint8)
 
     def apply(self, frame):
@@ -161,6 +162,14 @@ def draw_hand(frame, glow, pts, state, s=1.0):
         return
     p = [(int(x), int(y)) for x, y in pts[:, :2]]
     active = state in ("GRAB", "ROTATE", "ZOOM")
+    if config.THEME == "glass":                    # Stage 12: fine, quiet line-art
+        col = config.VIOLET if active else config.WHITE
+        lines = [np.array([p[a], p[b]], np.int32) for a, b in HAND_CONNECTIONS]
+        cv2.polylines(frame, lines, False, tuple(int(c * 0.55) for c in col), 1, cv2.LINE_AA)
+        for i in FINGERTIPS:
+            cv2.circle(frame, p[i], max(2, int(3 * s)), col, -1, cv2.LINE_AA)
+            cv2.circle(glow, p[i], int(7 * s), tuple(int(c * 0.35) for c in col), -1, cv2.LINE_AA)
+        return
     col = config.VIOLET if active else config.CYAN
     thin = max(1, int(2 * s))
     for a, b in HAND_CONNECTIONS:

@@ -40,6 +40,9 @@ VK_MEDIA_NEXT, VK_MEDIA_PREV, VK_MEDIA_PLAY_PAUSE = 0xB0, 0xB1, 0xB3
 VK_LWIN, VK_D = 0x5B, 0x44
 VK_C, VK_V, VK_Z, VK_T, VK_W = 0x43, 0x56, 0x5A, 0x54, 0x57
 VK_PLUS, VK_MINUS = 0xBB, 0xBD
+VK_A, VK_X, VK_Y, VK_S, VK_L, VK_H, VK_F = 0x41, 0x58, 0x59, 0x53, 0x4C, 0x48, 0x46
+VK_SPACE, VK_BACK, VK_DELETE, VK_F5, VK_LEFT, VK_RIGHT = 0x20, 0x08, 0x2E, 0x74, 0x25, 0x27
+VK_PRIOR, VK_NEXT, VK_HOME, VK_END = 0x21, 0x22, 0x24, 0x23
 
 MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
 MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP = 0x0008, 0x0010
@@ -50,7 +53,36 @@ APPS = {                       # voice "QUANTIX OPEN CHROME" etc.
     "chrome": "chrome", "browser": "msedge", "edge": "msedge", "notepad": "notepad",
     "explorer": "explorer", "files": "explorer", "calculator": "calc", "paint": "mspaint",
     "settings": "ms-settings:", "obs": "obs64", "youtube": "https://www.youtube.com",
+    "google": "https://www.google.com", "gmail": "https://mail.google.com",
+    "github": "https://github.com", "whatsapp": "whatsapp:", "spotify": "spotify:",
+    "word": "winword", "excel": "excel", "powerpoint": "powerpnt", "vs code": "code",
+    "terminal": "wt", "command prompt": "cmd", "camera": "microsoft.windows.camera:",
+    "store": "ms-windows-store:", "photos": "ms-photos:", "task manager": "taskmgr",
 }
+
+# Stage 13: every PC action voice can trigger. Command id -> (key combo, what to show)
+SHORTCUTS = {
+    "copy": ((VK_CONTROL, VK_C), "COPY"), "paste": ((VK_CONTROL, VK_V), "PASTE"),
+    "cut": ((VK_CONTROL, VK_X), "CUT"), "undo": ((VK_CONTROL, VK_Z), "UNDO"),
+    "redo": ((VK_CONTROL, VK_Y), "REDO"), "select_all": ((VK_CONTROL, VK_A), "SELECT ALL"),
+    "save": ((VK_CONTROL, VK_S), "SAVE"), "find": ((VK_CONTROL, VK_F), "FIND"),
+    "new_tab": ((VK_CONTROL, VK_T), "NEW TAB"), "close_tab": ((VK_CONTROL, VK_W), "CLOSE TAB"),
+    "next_tab": ((VK_CONTROL, VK_TAB), "NEXT TAB"), "previous_tab": ((VK_CONTROL, VK_SHIFT, VK_TAB), "PREVIOUS TAB"),
+    "reopen_tab": ((VK_CONTROL, VK_SHIFT, VK_T), "REOPEN TAB"), "address_bar": ((VK_CONTROL, VK_L), "ADDRESS BAR"),
+    "history": ((VK_CONTROL, VK_H), "HISTORY"), "refresh": ((VK_F5,), "REFRESH"),
+    "go_back": ((VK_MENU, VK_LEFT), "BACK"), "go_forward": ((VK_MENU, VK_RIGHT), "FORWARD"),
+    "zoom_in": ((VK_CONTROL, VK_PLUS), "ZOOM IN"), "zoom_out": ((VK_CONTROL, VK_MINUS), "ZOOM OUT"),
+    "enter": ((VK_RETURN,), "ENTER"), "escape": ((VK_ESCAPE,), "ESCAPE"), "space": ((VK_SPACE,), "SPACE"),
+    "tab": ((VK_TAB,), "TAB"), "backspace": ((VK_BACK,), "BACKSPACE"), "delete": ((VK_DELETE,), "DELETE"),
+    "page_up": ((VK_PRIOR,), "PAGE UP"), "page_down": ((VK_NEXT,), "PAGE DOWN"),
+    "top": ((VK_CONTROL, VK_HOME), "TOP"), "bottom": ((VK_CONTROL, VK_END), "BOTTOM"),
+    "task_view": ((VK_LWIN, VK_TAB), "TASK VIEW"), "start_menu": ((VK_LWIN,), "START"),
+    "maximize": ((VK_LWIN, VK_UP), "MAXIMIZE"), "minimize": ((VK_LWIN, VK_DOWN), "MINIMIZE"),
+    "close_window": ((VK_MENU, VK_F4), "CLOSE WINDOW"), "snip": ((VK_LWIN, VK_SHIFT, VK_S), "SNIP"),
+    "lock": ((VK_LWIN, VK_L), "LOCK"), "dictate": ((VK_LWIN, VK_H), "VOICE TYPING"),
+    "show_desktop": ((VK_LWIN, VK_D), "SHOW DESKTOP"),
+}
+MOUSE_STEP = {"mouse_up": (0, -1), "mouse_down": (0, 1), "mouse_left": (-1, 0), "mouse_right": (1, 0)}
 
 
 # ---------------------------------------------------------------------- backends
@@ -93,6 +125,10 @@ class WinBackend:
         """True once each time the key goes down (works without window focus)."""
         return bool(self.user32.GetAsyncKeyState(vk) & 0x0001)
 
+    def key_down(self, vk):
+        """True while the key is held (works without window focus)."""
+        return bool(self.user32.GetAsyncKeyState(vk) & 0x8000)
+
 
 class DryBackend:
     """Records actions instead of doing them (non-Windows, tests)."""
@@ -120,6 +156,9 @@ class DryBackend:
 
     def key(self, vk, up=False):
         self.log.append(("key", vk, up))
+
+    def key_down(self, vk):
+        return vk in getattr(self, "held", set())
 
     def key_pressed_edge(self, vk):
         if vk in self.pending_keys:
@@ -318,6 +357,17 @@ class PCLink:
             self.be.mouse(MOUSEEVENTF_LEFTUP)
             self.down = False
         self.click_lock = None
+
+    def talk_key_down(self):
+        """Stage 13.1: push-to-talk. Returns the name of the talk key held, or None."""
+        keys = getattr(config, "VOICE_PTT_KEYS", {config.VOICE_PTT_KEY: "TALK KEY"})
+        try:
+            for vk, name in keys.items():
+                if self.be.key_down(vk):
+                    return name
+        except Exception:                       # noqa: BLE001
+            pass
+        return None
 
     def hotkey_pressed(self):
         """F8 anywhere toggles PC LINK."""
@@ -578,15 +628,57 @@ class PCLink:
 
     def shortcut(self, name):
         """Keyboard shortcuts for voice commands."""
-        combos = {
-            "copy": (VK_CONTROL, VK_C), "paste": (VK_CONTROL, VK_V), "undo": (VK_CONTROL, VK_Z),
-            "new_tab": (VK_CONTROL, VK_T), "close_tab": (VK_CONTROL, VK_W),
-            "zoom_in": (VK_CONTROL, VK_PLUS), "zoom_out": (VK_CONTROL, VK_MINUS),
-            "enter": (VK_RETURN,), "escape": (VK_ESCAPE,), "task_view": (VK_LWIN, VK_TAB),
-            "maximize": (VK_LWIN, VK_UP), "minimize": (VK_LWIN, VK_DOWN),
-            "close_window": (VK_MENU, VK_F4),
+        self.tap(*SHORTCUTS[name][0])
+        return SHORTCUTS[name][1]
+
+    def nudge(self, name, big=False):
+        """Move the real cursor a step by voice ("mouse up")."""
+        dx, dy = MOUSE_STEP[name]
+        step = config.VOICE_MOUSE_STEP * (3 if big else 1)
+        x, y = self.be.get_cursor()
+        nx = min(max(x + dx * step, 0), self.sw - 1)
+        ny = min(max(y + dy * step, 0), self.sh - 1)
+        self.be.move(nx, ny)
+        self.cursor.reset(nx, ny)
+
+    def center_cursor(self):
+        self.be.move(self.sw // 2, self.sh // 2)
+
+    def execute(self, cmd):
+        """Run a PC command id. Returns the text to show, or None if it is not a PC command."""
+        if cmd.startswith("key:"):
+            name = cmd[4:]
+            return self.shortcut(name) if name in SHORTCUTS else None
+        if cmd.startswith("app:"):
+            name = cmd[4:]
+            return f"OPENING {name.upper()}" if self.open_app(name) else "APP NOT FOUND"
+        if cmd.startswith("mouse:"):
+            name = cmd[6:]
+            if name == "center":
+                self.center_cursor()
+                return "MOUSE CENTRE"
+            big = name.endswith("_far")
+            name = name.replace("_far", "")
+            if name in MOUSE_STEP:
+                self.nudge(name, big)
+                return name.replace("_", " ").upper()
+            return None
+        simple = {
+            "pc_click": (self.left_click, "CLICK"), "pc_right_click": (self.right_click, "RIGHT CLICK"),
+            "pc_double_click": (self.double_click, "DOUBLE CLICK"),
+            "pc_scroll_up": (lambda: self.scroll(5), "SCROLL UP"),
+            "pc_scroll_down": (lambda: self.scroll(-5), "SCROLL DOWN"),
+            "pc_switch": (self.alt_tab, "NEXT WINDOW"), "pc_desktop": (self.show_desktop, "SHOW DESKTOP"),
+            "vol_up": (lambda: self.volume("up"), "VOLUME UP"), "vol_down": (lambda: self.volume("down"), "VOLUME DOWN"),
+            "vol_mute": (lambda: self.volume("mute"), "MUTE"), "media_play": (lambda: self.media("play"), "PLAY / PAUSE"),
+            "media_next": (lambda: self.media("next"), "NEXT TRACK"), "media_prev": (lambda: self.media("prev"), "PREVIOUS TRACK"),
         }
-        self.tap(*combos[name])
+        if cmd in simple:
+            simple[cmd][0]()
+            return simple[cmd][1]
+        if cmd in ("bright_up", "bright_down"):
+            return f"BRIGHTNESS {self.set_brightness(20 if cmd == 'bright_up' else -20)}%"
+        return None
 
     def open_app(self, name):
         target = APPS.get(name)

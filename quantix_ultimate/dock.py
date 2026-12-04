@@ -5,6 +5,7 @@ dock.py - the app launcher on the left edge (opens / closes windows).
 
 import cv2
 
+import config
 import ui_kit as K
 
 ENTRIES = [("objects", "OBJECTS"), ("keyboard", "KEYBOARD"), ("notes", "NOTES"),
@@ -39,7 +40,29 @@ class Dock:
                 return ("ui", f"dock:{wid}")
         return ("ui", None)
 
-    def draw(self, frame, glow, ctx, view):
+    def draw(self, frame, glow, ctx, view, cursor=None):
+        """Stage 12: the dock fades back when the hand is not near it."""
+        a = 1.0
+        if config.DOCK_IDLE_ALPHA < 1.0:
+            near = cursor is not None and cursor[0] < self.right + 140 * self.s
+            busy = view.hover is not None and str(view.hover).startswith("dock:")
+            target = 1.0 if (near or busy) else config.DOCK_IDLE_ALPHA
+            self._alpha = getattr(self, "_alpha", target)
+            self._alpha += (target - self._alpha) * 0.2
+            a = self._alpha
+        if a >= 0.99:
+            return self._draw(frame, glow, ctx, view)
+        H, W = frame.shape[:2]
+        x0, y0 = max(0, self.x - 4), max(0, self.y - 4)
+        x1 = min(W, self.right + int(260 * self.s))
+        y1 = min(H, self.y + self.h + 4)
+        before = frame[y0:y1, x0:x1].copy()
+        gbefore = glow[y0:y1, x0:x1].copy()
+        self._draw(frame, glow, ctx, view)
+        cv2.addWeighted(frame[y0:y1, x0:x1], a, before, 1 - a, 0, dst=frame[y0:y1, x0:x1])
+        cv2.addWeighted(glow[y0:y1, x0:x1], a, gbefore, 1 - a, 0, dst=glow[y0:y1, x0:x1])
+
+    def _draw(self, frame, glow, ctx, view):
         s, T, now = self.s, ctx.T, ctx.now
         rect = (self.x, self.y, self.w, self.h)
         K.shadow(frame, rect, int(16 * s), s)

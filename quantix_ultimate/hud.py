@@ -31,6 +31,8 @@ class HUD:
 
     # ------------------------------------------------------------------ bars
     def draw_top(self, frame, glow, ctx, show_debug):
+        if config.THEME == "glass":
+            return self._draw_top_glass(frame, ctx, show_debug)
         s, T, w = self.s, self.T, self.w
         roi = frame[0:self.top_h].astype(np.float32)
         frame[0:self.top_h] = (roi * 0.3 + np.array((14, 8, 5), np.float32) * 0.7).astype(np.uint8)
@@ -62,6 +64,17 @@ class HUD:
             T(frame, str(value), (rect[0] + int(10 * s), rect[1] + int(18 * s)), 13, col, "lt",
               bold=True)
             x = rect[0] - int(8 * s)
+
+    def _draw_top_glass(self, frame, ctx, show_debug):
+        """Stage 12: no bar - a quiet wordmark, the time, and stats only when asked for."""
+        s, T, w = self.s, self.T, self.w
+        T(frame, "Q U A N T I X", (int(28 * s), int(26 * s)), 13, K.scale(K.WHITE, 0.85), "lm", spacing=3)
+        clock = datetime.datetime.now().strftime("%H:%M")
+        T(frame, clock, (w - int(28 * s), int(26 * s)), 13, K.scale(K.WHITE, 0.85), "rm", spacing=2)
+        if show_debug:
+            m = ctx.metrics
+            info = f"{m.get('app_fps', '--')} FPS   {m.get('latency', '--')}   {m.get('tracking', '--')}"
+            T(frame, info, (w - int(28 * s), int(46 * s)), 9, K.GREY, "rm", spacing=1.5)
 
     def draw_hints(self, frame, energy=None):
         """energy: None = Stage 8 hints, False = energy available, True = core active."""
@@ -104,6 +117,8 @@ class HUD:
     def draw_cursor(self, frame, glow, gf, now):
         if gf is None or gf.cursor is None:
             return
+        if config.THEME == "glass":
+            return self._draw_cursor_glass(frame, glow, gf)
         s = self.s
         x, y = int(gf.cursor[0]), int(gf.cursor[1])
         if gf.state in ("HOVER", "SELECT"):
@@ -123,6 +138,26 @@ class HUD:
             cv2.circle(glow, (x, y), int(20 * s), K.VIOLET, -1, cv2.LINE_AA)
         elif gf.pose == "PINCH":
             cv2.circle(frame, (x, y), int(8 * s), K.GREY, 1, cv2.LINE_AA)
+
+    def _draw_cursor_glass(self, frame, glow, gf):
+        """Stage 12: a thin ring and a dot; the ring fills as you dwell."""
+        s = self.s
+        x, y = int(gf.cursor[0]), int(gf.cursor[1])
+        r = int(13 * s)
+        if gf.state == "GRAB":
+            cv2.circle(frame, (x, y), int(7 * s), K.WHITE, -1, cv2.LINE_AA)
+            cv2.circle(glow, (x, y), int(16 * s), K.scale(K.VIOLET, 0.6), -1, cv2.LINE_AA)
+            return
+        if gf.state in ("HOVER", "SELECT"):
+            cv2.circle(frame, (x, y), r, K.scale(K.WHITE, 0.7), 1, cv2.LINE_AA)
+            cv2.circle(frame, (x, y), max(2, int(2.5 * s)), K.WHITE, -1, cv2.LINE_AA)
+            if gf.dwell_progress > 0:
+                cv2.ellipse(frame, (x, y), (r, r), -90, 0, int(360 * gf.dwell_progress),
+                            K.WHITE, max(2, int(2 * s)), cv2.LINE_AA)
+                cv2.ellipse(glow, (x, y), (r, r), -90, 0, int(360 * gf.dwell_progress),
+                            K.scale(K.CYAN, 0.7), max(3, int(5 * s)), cv2.LINE_AA)
+        elif gf.pose == "PINCH":
+            cv2.circle(frame, (x, y), int(6 * s), K.scale(K.WHITE, 0.6), 1, cv2.LINE_AA)
 
     def draw_gesture_tag(self, frame, glow, gf, grab_kind=None):
         """Small label next to the wrist showing the recognised gesture."""

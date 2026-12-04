@@ -21,6 +21,15 @@ import config
 W, H = 1280, 720
 RESULTS = []
 
+# The logic tests were written for the classic start-up layout (Objects window open,
+# particles / scan lines / environment on). Stage 12's calm "glass" theme starts with
+# almost nothing visible, so the tests restore those start toggles; colours stay as set.
+ART_DEFAULTS = {k: getattr(config, k) for k in ("START_WINDOWS", "START_PARTICLES", "START_TRAILS",
+                "START_SCANLINES", "START_GESTURE_TAG", "START_HINTS", "ENV_ENABLED")}
+config.START_WINDOWS = ["objects"]
+config.START_PARTICLES = config.START_TRAILS = config.START_SCANLINES = True
+config.START_GESTURE_TAG = config.START_HINTS = config.ENV_ENABLED = True
+
 
 def check(name, fn):
     try:
@@ -1107,6 +1116,95 @@ def t11_particles_env():
             ", ".join(f"{k} {v:.0f}" for k, v in out.items()) + f", environment {env_ms:.0f}")
 
 
+# ====================================================================== Stage 12 ART
+def t12_art_theme():
+    import time
+    import main
+    saved = {k: getattr(config, k) for k in ART_DEFAULTS}
+    for k, v in ART_DEFAULTS.items():
+        setattr(config, k, v)
+    try:
+        app = main.App(test_mode=False, frame_size=(W, H), boot=True, camera_info="test", mode="art",
+                       sound=main.SoundFX(enabled=False))
+        bg = np.full((H, W, 3), 80, np.uint8)
+        t = 0.0
+        for i in range(int(30 * (config.BOOT_SECONDS + 0.3))):     # boot plays and finishes
+            app.process(bg, None, t)
+            t += 1 / 30
+        booted = not app.boot.active(t)
+        st = app.settings
+        calm = (st["tog_clean"] and not st["tog_hints"] and not st["tog_tag"] and not st["tog_particles"]
+                and not app.env.on and not app.wm.focused and len(app.scene.objects) == 0)
+        t0 = time.perf_counter()
+        for i in range(20):
+            out = app.process(bg, make_hand("point", cx=0.5, cy=0.8), t)
+            t += 1 / 30
+        ms = (time.perf_counter() - t0) / 20 * 1000
+        app.command("reset", t)                                       # R brings the objects back
+        objs = len(app.scene.objects)
+    finally:
+        for k, v in saved.items():
+            setattr(config, k, v)
+    if not (booted and calm and objs == 4 and out.shape == (H, W, 3)):
+        raise AssertionError(f"booted {booted}, calm start {calm}, objects after R {objs}")
+    return f"theme {config.THEME}: calm start (no windows, objects, hints, particles), boot fades, {ms:.0f} ms/frame here"
+
+
+# ====================================================================== Stage 13 VOICE PC
+def t13_voice_pc():
+    from pc_control import DryBackend, PCLink, SHORTCUTS
+    from voice import PHRASES, VoiceControl, parse_line
+    pc = PCLink(DryBackend(), threaded=False)
+    bad = []
+    for phrase, cmd in PHRASES.items():
+        if cmd.startswith(("key:", "app:", "mouse:")) and pc.execute(cmd) in (None, "APP NOT FOUND"):
+            bad.append(phrase)
+    keys = [e for e in pc.be.log if e[0] == "key"]
+    v = VoiceControl(enabled=False)
+    v.inject("scroll down", wake=False)                       # no wake word -> ignored
+    a = v.poll(0.0)
+    v.inject("listen")                                        # QUANTIX LISTEN
+    v.inject("scroll down", wake=False)                       # now accepted
+    b = v.poll(1.0)
+    c_ = None
+    v.inject("go back", wake=False)
+    c_ = v.poll(1.0 + config.VOICE_AWAKE_SECONDS + 61)        # long after: needs the wake word again
+    x0 = pc.be.cursor
+    pc.execute("mouse:mouse_right")
+    moved = pc.be.cursor[0] - x0[0]
+    if bad or a or [c for c, _ in b] != ["voice:listen", "pc_scroll_down"] or c_ or moved != config.VOICE_MOUSE_STEP:
+        raise AssertionError(f"unmapped {bad}, no-wake {a}, listen {b}, after timeout {c_}, mouse {moved}")
+    n = sum(1 for c in PHRASES.values() if c.startswith(("key:", "app:", "mouse:")))
+    return (f"{len(PHRASES)} phrases; {n} PC actions all execute ({len(keys)} key events, {len(SHORTCUTS)} shortcuts); "
+            f"LISTEN mode accepts commands without the wake word, then times out")
+
+
+
+def t131_push_to_talk():
+    from voice import VoiceControl, parse_line
+    natural = {"please open chrome": "app:chrome", "scroll down a bit": "pc_scroll_down",
+               "can you go back": "key:go_back", "launch spotify please": "app:spotify",
+               "louder": "vol_up", "next song": "media_next", "type": "key:dictate"}
+    bad = {k: parse_line(f"CMD|{k}|0.8", require_wake=False) for k in natural}
+    bad = {k: v for k, v in bad.items() if not v or v[0] != natural[k]}
+    v = VoiceControl(enabled=False)
+    v.ptt_only = True
+    v.inject("open chrome")                                   # even with the wake word: key not held
+    a = v.poll(10.0)
+    v.ptt_last = 10.0                                         # Right Ctrl held at t=10
+    v.inject("please scroll down a bit", wake=False)
+    b = v.poll(11.0)
+    v.inject("go back", wake=False)                           # long after letting go
+    c = v.poll(20.0)
+    v.ptt_last = 30.0
+    v.inject("blah blah", wake=False, conf=0.9)
+    v.poll(30.5)
+    if bad or a or [x for x, _ in b] != ["pc_scroll_down"] or c or not v.rejected:
+        raise AssertionError(f"natural {bad}, no key {a}, key {b}, after {c}, rejected {v.rejected}")
+    return ("natural phrasing understood (please / can you / a bit / synonyms); with push-to-talk "
+            "nothing fires unless Right Ctrl was held; unclear speech is reported, not acted on")
+
+
 if __name__ == "__main__":
     for name, fn in [
         ("Module imports", t_imports),
@@ -1162,6 +1260,9 @@ if __name__ == "__main__":
         ("S11 physics: gravity, floor, throw, collisions, blast", t11_physics),
         ("S11 zero-g + physics off", t11_zero_g_and_modes),
         ("S11 particle lab + sci-fi environment", t11_particles_env),
+        ("S12 art theme: calm start", t12_art_theme),
+        ("S13 voice controls the PC", t13_voice_pc),
+        ("S13.1 push-to-talk + natural phrasing", t131_push_to_talk),
     ]:
         check(name, fn)
 

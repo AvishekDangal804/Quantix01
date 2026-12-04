@@ -40,6 +40,8 @@ class Boot:
     def draw(self, frame, now):
         if not self.active(now):
             return frame
+        if config.THEME == "glass":
+            return self._draw_glass(frame, now)
         s, T = self.s, self.T
         h, w = frame.shape[:2]
         k = (now - self.t0) / self.duration
@@ -113,3 +115,29 @@ class Boot:
           K.scale(K.GREY, fade), "lm", spacing=2)
         T(out, "SPACE TO SKIP", (lx + bw, by + int(18 * s)), 10, K.scale(K.GREY, fade), "rm")
         return fx_mod.apply_bloom(out, glow, 0.9)
+
+    # ------------------------------------------------------------------ Stage 12
+    def _draw_glass(self, frame, now):
+        """Quiet start: the camera image breathes in, a thin line draws itself,
+        the wordmark fades up, then everything dissolves into the live view."""
+        s, T = self.s, self.T
+        h, w = frame.shape[:2]
+        k = (now - self.t0) / self.duration
+        dark = 1.0 if k < 0.6 else max(0.0, 1 - (k - 0.6) / 0.4)
+        out = cv2.addWeighted(frame, 1 - 0.92 * dark, np.zeros_like(frame), 0.92 * dark, 0)
+        fade = 1.0 if k < 0.7 else max(0.0, 1 - (k - 0.7) / 0.3)
+        cx, cy = w // 2, int(h * 0.46)
+        e = _ease(k / 0.35)
+        half = int(160 * s * e)
+        cv2.line(out, (cx - half, cy + int(30 * s)), (cx + half, cy + int(30 * s)),
+                 K.scale(K.WHITE, 0.6 * fade), 1, cv2.LINE_AA)
+        a = _ease((k - 0.12) / 0.3) * fade
+        if a > 0:
+            T(out, "Q U A N T I X", (cx, cy), 30, K.WHITE, "mm", spacing=6, alpha=a)
+        a2 = _ease((k - 0.3) / 0.3) * fade
+        if a2 > 0:
+            T(out, config.TAGLINE.lower(), (cx, cy + int(56 * s)), 11, K.GREY, "mm", spacing=4, alpha=a2)
+            ok = sum(1 for _, _, good in self.lines if good)
+            T(out, f"{ok}/{len(self.lines)} systems ready", (cx, cy + int(80 * s)), 9, K.GREY, "mm",
+              spacing=2, alpha=a2 * 0.8)
+        return out

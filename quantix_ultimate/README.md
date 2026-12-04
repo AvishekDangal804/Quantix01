@@ -1,4 +1,20 @@
-# QUANTIX ULTIMATE - Stage 11: LAB (sci-fi room, physics, particle simulations)
+# QUANTIX ULTIMATE - Stage 12: ART (calm minimal-glass look)
+
+## Stage 12 ART - what's new
+
+The default look is now **minimal glass**: soft ice-blue / lavender palette, frosted
+panels with thin neutral edges, light typography (Segoe UI Light), a quiet wordmark
+and clock instead of the top bar, no hint bar, a thin line-art hand, a ring cursor,
+a dock that fades back when your hand is away, and an empty space at start (press
+`R` or open Objects for the 3D objects). Every power is still there - it only
+appears when you use it.
+
+- Key `M` cycles ART -> NORMAL -> CLEAN -> DEMO; say "QUANTIX ART MODE".
+- Want the old neon look? In `config.py` set `THEME = "classic"`.
+
+---
+
+# Stage 11: LAB (sci-fi room, physics, particle simulations)
 
 ## Stage 11 LAB - what's new
 

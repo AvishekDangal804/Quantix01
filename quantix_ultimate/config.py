@@ -241,3 +241,52 @@ PHYS_ZEROG_DRAG = 0.08
 PHYS_FLOOR_FRICTION = 0.97
 PHYS_THROW_GAIN = 1.15         # thrown objects keep this much of your hand speed
 PHYS_IMPACT_SPEED = 260        # px/s: harder hits throw sparks
+
+# ====================================================================== Stage 12 ART
+# THEME = "glass": the calm, minimal look (frosted glass, thin white lines, one soft
+# accent, almost nothing on screen until you use it).  THEME = "classic": the old neon look.
+THEME = "glass"
+if THEME == "glass":
+    CYAN = (250, 228, 196)        # ice blue accent (B, G, R)
+    CYAN_SOFT = (150, 138, 122)
+    VIOLET = (248, 214, 236)      # soft lavender for active / grabbed
+    VIOLET_SOFT = (140, 120, 135)
+    ELECTRIC_BLUE = (225, 180, 135)
+    WHITE = (246, 246, 246)
+    GREY = (165, 165, 170)
+    GREEN = (200, 236, 200)
+    AMBER = (160, 205, 245)
+    PANEL_TINT = (26, 23, 21)
+    UI_INK = (40, 36, 34)
+    UI_INK_HOVER = (64, 58, 54)
+    UI_EDGE = (120, 116, 112)
+    BACKGROUND_DIM = 0.80
+    BLOOM_STRENGTH = 0.40
+    START_HINTS = False
+    START_PARTICLES = False
+    START_TRAILS = False
+    START_SCANLINES = False
+    START_GESTURE_TAG = False
+    START_WINDOWS = []
+    START_MODE = "art"
+    SCENE_START_EMPTY = True      # 3D objects appear when you use the Objects app (or press R)
+    ENV_ENABLED = False           # the sci-fi room is still there: key J
+    WINDOW_FLOAT = 0.8
+    BOOT_SECONDS = 2.6
+    DOCK_IDLE_ALPHA = 0.28        # the dock fades back when your hand is not near it
+    FONT_CANDIDATES = ["C:/Windows/Fonts/segoeuil.ttf", "C:/Windows/Fonts/segoeui.ttf"] + FONT_CANDIDATES
+    FONT_BOLD_CANDIDATES = ["C:/Windows/Fonts/seguisb.ttf"] + FONT_BOLD_CANDIDATES
+else:
+    SCENE_START_EMPTY = False
+    DOCK_IDLE_ALPHA = 1.0
+
+# ---------------------------------------------------------------- Stage 13 VOICE PC
+VOICE_AWAKE_SECONDS = 60       # "QUANTIX LISTEN": commands without the wake word for this long
+VOICE_MOUSE_STEP = 120         # pixels per "mouse up / down / left / right"
+# Stage 13.1: push-to-talk
+VOICE_PTT_KEY = 0xA3           # Right Ctrl: hold it while you speak (no wake word needed)
+# any of these keys works as the talk key (many new laptops have no Right Ctrl, only a Copilot key)
+VOICE_PTT_KEYS = {0xA3: "RIGHT CTRL", 0xA5: "RIGHT ALT", 0x78: "F9"}
+VOICE_PTT_GRACE = 2.0          # seconds after letting go that the result still counts
+VOICE_PTT_MIN_CONFIDENCE = 0.45   # a little more forgiving while you hold the key
+VOICE_PTT_ONLY = True          # voice_pc.py: ignore speech when the key is not held

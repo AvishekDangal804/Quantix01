@@ -124,7 +124,7 @@ def draw_voice_strip(frame, T, s, voice, now, top_h):
     w = frame.shape[1]
     x, y = w - int(24 * s), top_h + int(12 * s)
     dot = 0.5 + 0.5 * math.sin(now * 5) if listening else 1.0
-    label = f"VOICE {voice.status}"
+    label = f"VOICE {voice.status}" + ("  -  NO WAKE WORD" if getattr(voice, "listening_mode", False) else "")
     lw, _ = T.size(label, 10, bold=True, spacing=1.5)
     cv2.circle(frame, (x - lw - int(10 * s), y + int(7 * s)), max(2, int(4 * s)), K.scale(col, dot), -1, cv2.LINE_AA)
     T(frame, label, (x, y), 10, col, "rt", bold=True, spacing=1.5)

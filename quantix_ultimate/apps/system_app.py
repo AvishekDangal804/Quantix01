@@ -12,7 +12,7 @@ TOGGLES = [("tog_clean", "CLEAN UI"), ("tog_hints", "HINTS"),
            ("tog_scan", "SCANLINES"), ("tog_sound", "SOUND"),
            ("tog_energy", "ENERGY CORE"), ("tog_tag", "GESTURE TAG"),
            ("tog_visor", "WINK VISOR")]
-MODES = ["normal", "clean", "demo"]
+MODES = ["art", "normal", "clean", "demo"]
 
 
 class SystemApp(App):

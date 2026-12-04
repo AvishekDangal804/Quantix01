@@ -27,9 +27,9 @@ GREY = config.GREY
 GREEN = config.GREEN
 AMBER = config.AMBER
 RED = (90, 80, 255)
-INK = (34, 20, 12)          # key / button fill
-INK_HOVER = (70, 44, 22)
-EDGE = (120, 85, 40)
+INK = getattr(config, "UI_INK", (34, 20, 12))            # key / button fill
+INK_HOVER = getattr(config, "UI_INK_HOVER", (70, 44, 22))
+EDGE = getattr(config, "UI_EDGE", (120, 85, 40))
 
 
 def scale(color, k):

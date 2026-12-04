@@ -122,7 +122,7 @@ class App:
         self.latency_ms = None
         self.last_now = None
         self.grab_kind = None
-        self._pending_mode = mode or config.START_MODE
+        self._pending_mode = mode or ("normal" if test_mode else config.START_MODE)
         if frame_size:
             self._build(*frame_size, now=0.0)
 
@@ -138,6 +138,9 @@ class App:
                           w - int(14 * s), h - self.hud.bottom_h - int(10 * s))
         self.wm = WindowManager([cls(s) for cls in ALL_APPS], self.workspace, s)
         self.scene = scene_mod.Scene(w, h, self.workspace, now)
+        if config.SCENE_START_EMPTY and not self.test_mode:
+            self.scene.objects = []                 # Stage 12: a clean, empty space at start
+            self.scene.selected_id = None
         self.engine = gestures.GestureEngine(w, h)
         self.apply_smoothing(self.settings["smoothing"])
         self.fx = fx_mod.FX(w, h)
@@ -186,7 +189,10 @@ class App:
         elif name == "clean":
             st["tog_clean"], st["tog_hints"] = True, True
         elif name == "demo":
-            st["tog_clean"], st["tog_hints"], st["tog_tag"] = True, False, True
+            st["tog_clean"], st["tog_hints"] = True, False
+            st["tog_tag"] = config.THEME != "glass"
+        elif name == "art":                 # Stage 12: calm, almost nothing on screen
+            st["tog_clean"], st["tog_hints"], st["tog_tag"] = True, False, False
         if not quiet:
             self.hud.toast(f"{name.upper()} MODE", now)
 
@@ -345,8 +351,14 @@ class App:
         self.raw_frame = frame
         # Stage 10: voice commands and the global F8 key
         if self.voice is not None and not booting:
-            for cmd, heard in self.voice.poll(now):
+            talk = self.pc.talk_key_down()           # Stage 13.1: hold Right Ctrl = no wake word
+            if talk:
+                self.voice.ptt_last = now
+            self._voice_pending = getattr(self, "_voice_pending", []) + self.voice.poll(now)
+            while self._voice_pending and not talk:   # wait for the key: Ctrl must not join our keys
+                cmd, heard = self._voice_pending.pop(0)
                 self.command(cmd, now)
+            self.voice.rejected.clear()
         if self.pc.hotkey_pressed():
             self.command("pc_toggle", now)
         pc_on = self.pc.active
@@ -573,37 +585,12 @@ class App:
             elif not want and pc.active:
                 pc.stop()
                 self._pc_stopped(now)
-        elif cmd == "pc_click":
-            pc.left_click()
-        elif cmd == "pc_right_click":
-            pc.right_click()
-        elif cmd == "pc_double_click":
-            pc.double_click()
-        elif cmd in ("pc_scroll_up", "pc_scroll_down"):
-            pc.scroll(5 if cmd == "pc_scroll_up" else -5)
-        elif cmd.startswith("key:"):
-            pc.shortcut(cmd[4:])
-            toast(cmd[4:].replace("_", " ").upper(), config.VIOLET)
-        elif cmd.startswith("app:"):
-            ok = pc.open_app(cmd[4:])
-            toast(f"OPENING {cmd[4:].upper()}" if ok else "APP NOT FOUND", config.VIOLET if ok else config.AMBER)
-        elif cmd == "pc_switch":
-            pc.alt_tab()
-            toast("NEXT WINDOW", config.VIOLET)
-        elif cmd == "pc_desktop":
-            pc.show_desktop()
-        elif cmd in ("vol_up", "vol_down", "vol_mute"):
-            pc.volume({"vol_up": "up", "vol_down": "down", "vol_mute": "mute"}[cmd])
-            toast({"vol_up": "VOLUME UP", "vol_down": "VOLUME DOWN", "vol_mute": "MUTE"}[cmd])
-        elif cmd == "media_play":
-            pc.media("play")
-            toast("PLAY / PAUSE")
-        elif cmd == "media_next":
-            pc.media("next")
-            toast("NEXT TRACK")
-        elif cmd in ("bright_up", "bright_down"):
-            b = pc.set_brightness(20 if cmd == "bright_up" else -20)
-            toast(f"BRIGHTNESS {b}%")
+        elif cmd == "voice:listen":
+            toast(f"LISTENING - NO WAKE WORD FOR {config.VOICE_AWAKE_SECONDS} S", config.GREEN)
+        elif cmd == "voice:sleep":
+            toast("VOICE: SAY QUANTIX FIRST AGAIN")
+        elif (msg := pc.execute(cmd)) is not None:          # Stage 13: every PC action by voice
+            toast(msg, config.AMBER if msg == "APP NOT FOUND" else config.VIOLET)
         elif cmd == "screenshot":
             self.shot_pending = True
             self.sound.play("click")
@@ -665,7 +652,7 @@ class App:
                 blips.append((self.energy.pos[0], self.energy.pos[1], config.VIOLET))
             self.env.draw_radar(canvas, glow, now, self.T, blips)
         fx.bursts.draw(canvas, glow, s)
-        self.dock.draw(canvas, glow, self.ctx, self.wm.view)
+        self.dock.draw(canvas, glow, self.ctx, self.wm.view, gf.cursor)
         self.wm.draw(canvas, glow, self.ctx)
         self.rings.draw(canvas, glow, now, s)
         if st["tog_trails"]:
@@ -743,7 +730,7 @@ def parse_args(argv=None):
     p.add_argument("--width", type=int, default=config.CAMERA_WIDTH)
     p.add_argument("--height", type=int, default=config.CAMERA_HEIGHT)
     p.add_argument("--fps", type=int, default=config.CAMERA_FPS)
-    p.add_argument("--mode", choices=["normal", "clean", "demo"], default=config.START_MODE)
+    p.add_argument("--mode", choices=["art", "normal", "clean", "demo"], default=config.START_MODE)
     p.add_argument("--no-boot", action="store_true", help="skip the start-up sequence")
     p.add_argument("--no-sound", action="store_true")
     p.add_argument("--no-mirror", action="store_true")
@@ -920,8 +907,8 @@ def handle_key(app, key, now):
     if ch == " ":
         app.boot.skip()
     elif ch == "m":
-        order = ["normal", "clean", "demo"]
-        app.set_mode(order[(order.index(app.settings["mode"]) + 1) % 3], now)
+        order = ["art", "normal", "clean", "demo"]
+        app.set_mode(order[(order.index(app.settings["mode"]) + 1) % len(order)], now)
     elif ch == "c":
         app.settings["tog_clean"] = not app.settings["tog_clean"]
     elif ch == "h":
